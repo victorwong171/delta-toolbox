@@ -77,43 +77,59 @@ func (dr *DecryptReader) Read(p []byte) (n int, err error) {
 		p = p[:n]
 		// BCE optimization: assert slice bounds before entering the loop
 		_ = p[n-1]
-		offset := byte(dr.streamOffset)
+		offset := byte(dr.streamOffset + 1)
 		lookup := dr.xorLookup // Lift pointer dereference out of loop to avoid reloading receiver field
 		_ = lookup
 
-		// Loop unrolling optimization (unrolled by 16):
+		// Loop unrolling optimization (unrolled by 32):
 		// This reduces loop overhead (fewer condition checks and increments) and allows instruction-level
 		// parallelism (ILP) by exposing independent operations to the CPU scheduler/pipeline.
 		// Since 'offset' is a byte, expressions like offset+1 etc. are checked and statically proven
 		// by Go's compiler to be completely within the range [0, 255], ensuring zero bounds check overhead.
 		i := 0
-		for ; i <= n-16; i += 16 {
-			sub := p[i : i+16]
-			_ = sub[15]
-			sub[0] ^= lookup[byte(offset+1)]
-			sub[1] ^= lookup[byte(offset+2)]
-			sub[2] ^= lookup[byte(offset+3)]
-			sub[3] ^= lookup[byte(offset+4)]
-			sub[4] ^= lookup[byte(offset+5)]
-			sub[5] ^= lookup[byte(offset+6)]
-			sub[6] ^= lookup[byte(offset+7)]
-			sub[7] ^= lookup[byte(offset+8)]
-			sub[8] ^= lookup[byte(offset+9)]
-			sub[9] ^= lookup[byte(offset+10)]
-			sub[10] ^= lookup[byte(offset+11)]
-			sub[11] ^= lookup[byte(offset+12)]
-			sub[12] ^= lookup[byte(offset+13)]
-			sub[13] ^= lookup[byte(offset+14)]
-			sub[14] ^= lookup[byte(offset+15)]
-			sub[15] ^= lookup[byte(offset+16)]
-			offset += 16
+		for ; i <= n-32; i += 32 {
+			sub := p[i : i+32]
+			_ = sub[31]
+			sub[0] ^= lookup[offset]
+			sub[1] ^= lookup[byte(offset+1)]
+			sub[2] ^= lookup[byte(offset+2)]
+			sub[3] ^= lookup[byte(offset+3)]
+			sub[4] ^= lookup[byte(offset+4)]
+			sub[5] ^= lookup[byte(offset+5)]
+			sub[6] ^= lookup[byte(offset+6)]
+			sub[7] ^= lookup[byte(offset+7)]
+			sub[8] ^= lookup[byte(offset+8)]
+			sub[9] ^= lookup[byte(offset+9)]
+			sub[10] ^= lookup[byte(offset+10)]
+			sub[11] ^= lookup[byte(offset+11)]
+			sub[12] ^= lookup[byte(offset+12)]
+			sub[13] ^= lookup[byte(offset+13)]
+			sub[14] ^= lookup[byte(offset+14)]
+			sub[15] ^= lookup[byte(offset+15)]
+			sub[16] ^= lookup[byte(offset+16)]
+			sub[17] ^= lookup[byte(offset+17)]
+			sub[18] ^= lookup[byte(offset+18)]
+			sub[19] ^= lookup[byte(offset+19)]
+			sub[20] ^= lookup[byte(offset+20)]
+			sub[21] ^= lookup[byte(offset+21)]
+			sub[22] ^= lookup[byte(offset+22)]
+			sub[23] ^= lookup[byte(offset+23)]
+			sub[24] ^= lookup[byte(offset+24)]
+			sub[25] ^= lookup[byte(offset+25)]
+			sub[26] ^= lookup[byte(offset+26)]
+			sub[27] ^= lookup[byte(offset+27)]
+			sub[28] ^= lookup[byte(offset+28)]
+			sub[29] ^= lookup[byte(offset+29)]
+			sub[30] ^= lookup[byte(offset+30)]
+			sub[31] ^= lookup[byte(offset+31)]
+			offset += 32
 		}
 		// Clean up remaining bytes using range over a sub-slice to achieve 100% bounds-check free loop
 		if i < n {
 			rem := p[i:]
 			for j := range rem {
+				rem[j] ^= lookup[offset]
 				offset++
-				rem[j] ^= lookup[byte(offset)]
 			}
 		}
 		dr.streamOffset += n
