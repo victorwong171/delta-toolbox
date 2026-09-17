@@ -6,6 +6,8 @@ import (
 	"fmt"
 )
 
+var jsonNull = []byte("null")
+
 // Album 代表专辑元数据信息
 type Album struct {
 	Id       any    `json:"albumId"`
@@ -89,7 +91,7 @@ func (m *Meta) UnmarshalJSON(data []byte) error {
 		return err
 	}
 
-	if len(aux.Artists) == 0 || string(aux.Artists) == "null" {
+	if len(aux.Artists) == 0 || bytes.Equal(aux.Artists, jsonNull) {
 		return nil
 	}
 
