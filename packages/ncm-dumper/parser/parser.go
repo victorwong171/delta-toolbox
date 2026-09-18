@@ -132,8 +132,9 @@ func (sp *SequentialNCMParser) Parse(r io.Reader) (ParsedNCM, error) {
 		return nil, fmt.Errorf("invalid NCM signature")
 	}
 
-	// 2. 读取加密的 AES 密钥长度与密钥数据
-	keyData, err := readLenAndData(r)
+	// 2. 读取加密的 AES 密钥长度与密钥数据，优先使用 256 字节栈缓冲区消除堆分配
+	var keyBuf [256]byte
+	keyData, err := readLenAndDataBuf(r, keyBuf[:])
 	if err != nil {
 		return nil, fmt.Errorf("failed to read key: %w", err)
 	}
@@ -144,8 +145,9 @@ func (sp *SequentialNCMParser) Parse(r io.Reader) (ParsedNCM, error) {
 	}
 	rc4Key := deKeyData[17:] // 剔除 "neteasecloudmusic" 头部字段，截取真正的 RC4 密钥
 
-	// 3. 读取加密的歌曲元数据 (Metadata) 长度与数据
-	modifyData, err := readLenAndData(r)
+	// 3. 读取加密的歌曲元数据 (Metadata) 长度与数据，优先使用 4096 字节栈缓冲区消除堆分配
+	var metaBuf [4096]byte
+	modifyData, err := readLenAndDataBuf(r, metaBuf[:])
 	if err != nil {
 		return nil, fmt.Errorf("failed to read metadata: %w", err)
 	}
@@ -217,6 +219,30 @@ func readLenAndData(r io.Reader) ([]byte, error) {
 	dataLen := binary.LittleEndian.Uint32(lenBuf[:])
 	if dataLen == 0 {
 		return nil, nil
+	}
+	data := make([]byte, dataLen)
+	if _, err := io.ReadFull(r, data); err != nil {
+		return nil, err
+	}
+	return data, nil
+}
+
+// readLenAndDataBuf accepts a reusable stack buffer for small reads, bypassing dynamic heap allocations when dataLen <= len(buf).
+func readLenAndDataBuf(r io.Reader, buf []byte) ([]byte, error) {
+	var lenBuf [4]byte
+	if _, err := io.ReadFull(r, lenBuf[:]); err != nil {
+		return nil, err
+	}
+	dataLen := binary.LittleEndian.Uint32(lenBuf[:])
+	if dataLen == 0 {
+		return nil, nil
+	}
+	if int(dataLen) <= len(buf) {
+		data := buf[:dataLen]
+		if _, err := io.ReadFull(r, data); err != nil {
+			return nil, err
+		}
+		return data, nil
 	}
 	data := make([]byte, dataLen)
 	if _, err := io.ReadFull(r, data); err != nil {

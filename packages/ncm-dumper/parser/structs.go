@@ -28,7 +28,18 @@ func (a *Artist) UnmarshalJSON(data []byte) error {
 
 	switch trimmed[0] {
 	case '[':
-		// 1. 尝试解析为经典的数组形式 [name, id]
+		// 1. 尝试解析为经典的数组形式 [name, id]，优先使用固定大小数组 [2]any 规避 []interface{} 动态切片堆分配
+		var tuple [2]any
+		if err := json.Unmarshal(trimmed, &tuple); err == nil {
+			if nameStr, ok := tuple[0].(string); ok {
+				a.Name = nameStr
+			} else {
+				a.Name = fmt.Sprintf("%v", tuple[0])
+			}
+			a.Id = tuple[1]
+			return nil
+		}
+		// 备用：传统 []interface{} 鲁棒兜底
 		var v []interface{}
 		if err := json.Unmarshal(trimmed, &v); err == nil && len(v) >= 2 {
 			if nameStr, ok := v[0].(string); ok {
@@ -41,9 +52,7 @@ func (a *Artist) UnmarshalJSON(data []byte) error {
 		}
 	case '"':
 		// 2. 尝试解析为单一字符串形式
-		var s string
-		if err := json.Unmarshal(trimmed, &s); err == nil {
-			a.Name = s
+		if err := json.Unmarshal(trimmed, &a.Name); err == nil {
 			a.Id = nil
 			return nil
 		}
@@ -78,36 +87,39 @@ type Meta struct {
 // UnmarshalJSON 实现了对 Meta 结构的鲁棒反序列化，能够兼容不同层级和形态的歌手嵌套元数据（如数组嵌套、纯对象嵌套或简单字符串）
 func (m *Meta) UnmarshalJSON(data []byte) error {
 	type Alias Meta
-	aux := &struct {
+	// 快轨：优先尝试单趟直接反序列化（标准 [ [name, id], ... ] 歌手列表），规避 json.RawMessage 堆内存复制
+	if err := json.Unmarshal(data, (*Alias)(m)); err == nil {
+		return nil
+	}
+
+	// 慢轨：兜底处理非标准嵌套形态（如纯对象、单字符串等）
+	var aux struct {
 		Artists json.RawMessage `json:"artist"`
 		*Alias
-	}{
-		Alias: (*Alias)(m),
 	}
+	aux.Alias = (*Alias)(m)
 
 	if err := json.Unmarshal(data, &aux); err != nil {
 		return err
 	}
 
-	if len(aux.Artists) == 0 || string(aux.Artists) == "null" {
+	trimmed := bytes.TrimSpace(aux.Artists)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
 		return nil
 	}
 
-	// 依据实际数据类型，鲁棒地反序列化歌手列表
-	var list []Artist
-	if err := json.Unmarshal(aux.Artists, &list); err == nil {
-		m.Artists = list
-		return nil
+	if trimmed[0] == '[' {
+		return json.Unmarshal(trimmed, &m.Artists)
 	}
 
 	var art Artist
-	if err := json.Unmarshal(aux.Artists, &art); err == nil {
+	if err := json.Unmarshal(trimmed, &art); err == nil {
 		m.Artists = []Artist{art}
 		return nil
 	}
 
 	var str string
-	if err := json.Unmarshal(aux.Artists, &str); err == nil {
+	if err := json.Unmarshal(trimmed, &str); err == nil {
 		m.Artists = []Artist{{Name: str, Id: nil}}
 		return nil
 	}
