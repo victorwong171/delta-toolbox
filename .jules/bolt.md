@@ -21,3 +21,7 @@ Only critical learnings are logged here to avoid clutter.
 ## 2026-07-17 - Bounds-Check Free Sliced Range Cleanup Loop
 **Learning:** Cleanup/fallback loops handling remaining bytes of an unrolled loop often trigger bounds check warnings if we index with variables updated across different loops. By sub-slicing the remainder (e.g., `rem := p[i:]`) and using a standard `range` iteration `for j := range rem`, the Go compiler statically guarantees 100% bounds-check free indexing inside the cleanup loop.
 **Action:** Always slice the remainder of unrolled loops and iterate over the sub-slice using `range` to eliminate bounds checks on leftover elements.
+
+## 2026-07-18 - Single-Pass JSON Unmarshaling and Stack Array Buffer Escapes
+**Learning:** Adding a single-pass `json.Unmarshal(data, (*Alias)(m))` fast path in custom `UnmarshalJSON` methods avoids `json.RawMessage` heap slice allocations and double JSON parsing. Additionally, decoding JSON tuples into fixed-size stack arrays (e.g. `[2]any`) eliminates slice allocation. However, passing slices pointing to stack-allocated buffer arrays (e.g., `var buf [4096]byte`) into functions like `json.Unmarshal` triggers Go compiler escape analysis to allocate the entire 4096-byte array on the heap, making stack buffer reuse counterproductive when slice parameters escape.
+**Action:** Use single-pass `json.Unmarshal` fast paths and fixed-size stack arrays for JSON tuple decoding, but avoid passing stack-allocated byte array buffers to functions where parameters escape to heap.

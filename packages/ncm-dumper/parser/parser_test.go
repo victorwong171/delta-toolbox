@@ -127,6 +127,59 @@ func (r *ReferenceDecryptReader) Read(p []byte) (n int, err error) {
 	return
 }
 
+func TestArtistAndMetaUnmarshalJSON(t *testing.T) {
+	// Test Artist unmarshaling
+	tests := []struct {
+		name     string
+		input    string
+		wantName string
+		wantErr  bool
+	}{
+		{"Tuple [name, id]", `["Artist One", 123]`, "Artist One", false},
+		{"Single String", `"Artist Two"`, "Artist Two", false},
+		{"Object", `{"name":"Artist Three","id":456}`, "Artist Three", false},
+		{"Empty Array", `[]`, "", true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var art Artist
+			err := art.UnmarshalJSON([]byte(tt.input))
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("UnmarshalJSON() error = %v, wantErr %v", err, tt.wantErr)
+			}
+			if !tt.wantErr && art.Name != tt.wantName {
+				t.Errorf("got Name = %q, want %q", art.Name, tt.wantName)
+			}
+		})
+	}
+
+	// Test Meta unmarshaling with various artist formats
+	metaJSONs := []struct {
+		name      string
+		input     string
+		wantCount int
+	}{
+		{"Standard Array of Tuples", `{"musicName":"Song1","artist":[["Art1",1],["Art2",2]]}`, 2},
+		{"Single Object Artist", `{"musicName":"Song2","artist":{"name":"Art3","id":3}}`, 1},
+		{"Single String Artist", `{"musicName":"Song3","artist":"Art4"}`, 1},
+		{"Null Artist", `{"musicName":"Song4","artist":null}`, 0},
+	}
+
+	for _, tt := range metaJSONs {
+		t.Run(tt.name, func(t *testing.T) {
+			var m Meta
+			err := m.UnmarshalJSON([]byte(tt.input))
+			if err != nil {
+				t.Fatalf("Meta UnmarshalJSON() unexpected error: %v", err)
+			}
+			if len(m.Artists) != tt.wantCount {
+				t.Errorf("got %d artists, want %d", len(m.Artists), tt.wantCount)
+			}
+		})
+	}
+}
+
 func TestDecryptReaderCorrectness(t *testing.T) {
 	var xorLookup [256]byte
 	for i := range xorLookup {
