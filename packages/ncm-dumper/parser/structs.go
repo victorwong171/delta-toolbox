@@ -28,9 +28,9 @@ func (a *Artist) UnmarshalJSON(data []byte) error {
 
 	switch trimmed[0] {
 	case '[':
-		// 1. 尝试解析为经典的数组形式 [name, id]
-		var v []interface{}
-		if err := json.Unmarshal(trimmed, &v); err == nil && len(v) >= 2 {
+		// 1. 尝试解析为经典的数组形式 [name, id]，使用固定大小 2 元素数组避免堆切片分配
+		var v [2]any
+		if err := json.Unmarshal(trimmed, &v); err == nil && v[0] != nil {
 			if nameStr, ok := v[0].(string); ok {
 				a.Name = nameStr
 			} else {
@@ -78,6 +78,12 @@ type Meta struct {
 // UnmarshalJSON 实现了对 Meta 结构的鲁棒反序列化，能够兼容不同层级和形态的歌手嵌套元数据（如数组嵌套、纯对象嵌套或简单字符串）
 func (m *Meta) UnmarshalJSON(data []byte) error {
 	type Alias Meta
+
+	// 快速路径：单趟解析标准 JSON 结构，避免 json.RawMessage 与二次解析产生的额外堆内存分配
+	if err := json.Unmarshal(data, (*Alias)(m)); err == nil {
+		return nil
+	}
+
 	aux := &struct {
 		Artists json.RawMessage `json:"artist"`
 		*Alias
