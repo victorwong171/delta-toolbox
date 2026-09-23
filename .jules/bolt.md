@@ -21,3 +21,7 @@ Only critical learnings are logged here to avoid clutter.
 ## 2026-07-17 - Bounds-Check Free Sliced Range Cleanup Loop
 **Learning:** Cleanup/fallback loops handling remaining bytes of an unrolled loop often trigger bounds check warnings if we index with variables updated across different loops. By sub-slicing the remainder (e.g., `rem := p[i:]`) and using a standard `range` iteration `for j := range rem`, the Go compiler statically guarantees 100% bounds-check free indexing inside the cleanup loop.
 **Action:** Always slice the remainder of unrolled loops and iterate over the sub-slice using `range` to eliminate bounds checks on leftover elements.
+
+## 2026-07-18 - Go Single-Pass JSON Unmarshaling and Stack-Allocated Tuple Decoding
+**Learning:** In Go `json.Unmarshal`, decoding fixed-length JSON tuple arrays (e.g. `[name, id]`) into `var v [2]any` stack-allocates the array and avoids dynamic `[]interface{}` slice allocations on the heap. Furthermore, attempting a single-pass `json.Unmarshal(data, (*Alias)(m))` fast path before falling back to `json.RawMessage` eliminates intermediate buffer allocations and multi-pass parsing for standard JSON structures.
+**Action:** When unmarshaling JSON tuples or structures with optional polymorphic fields, attempt a single-pass fast path first and decode fixed-size tuples into stack-allocated arrays (`[N]any`).
