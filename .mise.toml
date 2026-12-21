@@ -1,0 +1,10 @@
+# delta-toolbox 工程工具链声明
+#
+# 作用：把 Go 版本固化到仓库，本地开发、GoLand、CI 使用同一份工具链。
+# 优先级：项目 .mise.toml > 全局 ~/.config/mise/config.toml
+#
+# 个人想临时换版本，写 mise.local.toml（不要提交），别改本文件。
+# 各包 go.mod 的 `go` 指令是语言特性下限（1.24 / 1.24.1），本文件锁定实际执行工具链。
+
+[tools]
+go = "1.24.13"

@@ -2,6 +2,7 @@ package app
 
 import (
 	"embed"
+	"fmt"
 	"log"
 	"net"
 	"net/http"
@@ -33,17 +34,23 @@ type App struct {
 	sysHandlers    *handlers.SystemHandlers
 	router         *gin.Engine
 	server         *http.Server
+	encodings      []string
 }
 
 // NewApp creates and initializes a new application instance.
 // cfg is the application configuration, staticFiles is the embedded static file system.
 // Returns a configured App instance with all dependencies initialized via dependency injection.
 func NewApp(cfg config.Config, staticFiles embed.FS) *App {
-	// Initialize compressor
-	compressor := compression.NewGzipCompressor()
+	// Initialize compressors. 切片顺序即内容协商优先级：zstd 优先，gzip 兜底。
+	// 两者都在启动期各预压一份变体，请求期按 Accept-Encoding 选取，
+	// 因此顺序只影响“客户端都支持时选谁”，不影响兼容性。
+	compressors := []interfaces.Compressor{
+		compression.NewZstdCompressor(),
+		compression.NewGzipCompressor(),
+	}
 
 	// Initialize static file service (subPath is "web/static" because embed path is "web/static/*")
-	staticService := static.NewService(staticFiles, "web/static", compressor)
+	staticService := static.NewService(staticFiles, "web/static", compressors...)
 
 	// Initialize MD5 cache and calculator based on pluggable config
 	var md5Cache interfaces.MD5Cache
@@ -80,7 +87,7 @@ func NewApp(cfg config.Config, staticFiles embed.FS) *App {
 	router := gin.New()
 
 	// Apply middleware
-	setupMiddleware(router, staticService, compressor)
+	setupMiddleware(router)
 
 	// Register routes
 	fileHandlers.Register(router)
@@ -113,6 +120,7 @@ func NewApp(cfg config.Config, staticFiles embed.FS) *App {
 		sysHandlers:    sysHandlers,
 		router:         router,
 		server:         server,
+		encodings:      staticService.Encodings(),
 	}
 }
 
@@ -155,7 +163,11 @@ func (a *App) Run() error {
 	}
 
 	log.Println("Static files embedded and cached successfully")
-	log.Println("HTTP/2 and Gzip compression enabled")
+	if len(a.encodings) > 0 {
+		log.Printf("HTTP/2 enabled, static content encodings: %s", strings.Join(a.encodings, ", "))
+	} else {
+		log.Println("HTTP/2 enabled, static content compression disabled")
+	}
 	return a.server.ListenAndServe()
 }
 
@@ -198,12 +210,15 @@ func getLocalIPs() []string {
 	return ips
 }
 
-// setupMiddleware configures HTTP middleware including logging, recovery, CORS, and gzip compression.
-func setupMiddleware(r *gin.Engine, staticService interfaces.StaticFileService, compressor interfaces.Compressor) {
+// setupMiddleware configures HTTP middleware: logging, recovery, and CORS.
+//
+// 压缩不再由中间件承担：静态资源在启动阶段已预压缩成多个编码变体，
+// 由 handler 直接写出并附带正确的 Content-Encoding / Vary 头，
+// 避免“中间件再压一遍”和整包缓冲复制的开销。
+func setupMiddleware(r *gin.Engine) {
 	r.Use(gin.Logger())
 	r.Use(gin.Recovery())
 	r.Use(corsMiddleware())
-	r.Use(gzipMiddleware(compressor, staticService))
 }
 
 // setupStaticRoutes configures static file routes.
@@ -241,93 +256,105 @@ func corsMiddleware() gin.HandlerFunc {
 	}
 }
 
-// gzipMiddleware returns a gzip compression middleware.
-// Static file and home handlers already manage their own compression cleanly.
-func gzipMiddleware(compressor interfaces.Compressor, staticService interfaces.StaticFileService) gin.HandlerFunc {
-	return func(c *gin.Context) {
-		c.Next()
-	}
-}
+// 静态资源与首页的缓存时长（秒），与原实现保持一致。
+const (
+	staticCacheMaxAge = 31536000
+	homeCacheMaxAge   = 3600
+)
 
 // staticFileHandler returns a handler for static file requests.
-// Supports ETag cache validation and gzip compression.
 func staticFileHandler(service interfaces.StaticFileService) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		path := c.Param("filepath")
-		path = path[1:] // Remove leading slash
-
+		path := strings.TrimPrefix(c.Param("filepath"), "/")
 		if path == "" {
 			path = "index.html"
 		}
-
-		if !service.FileExists(path) {
-			c.Status(http.StatusNotFound)
-			return
-		}
-
-		etag := service.GetETag(path)
-		if c.GetHeader("If-None-Match") == etag {
-			c.Status(http.StatusNotModified)
-			return
-		}
-
-		acceptEncoding := c.GetHeader("Accept-Encoding")
-		var data []byte
-		var contentType string
-		var err error
-
-		if acceptEncoding != "" {
-			data, contentType, err = service.GetFileGzip(path)
-			if err == nil && len(data) > 0 {
-				c.Header("Content-Encoding", "gzip")
-			}
-		} else {
-			data, contentType, err = service.GetFile(path)
-		}
-
-		if err != nil {
-			c.Status(http.StatusNotFound)
-			return
-		}
-
-		c.Header("Content-Type", contentType)
-		c.Header("ETag", etag)
-		c.Header("Cache-Control", "public, max-age=31536000")
-		c.Data(http.StatusOK, "", data)
+		serveStatic(c, service, path, staticCacheMaxAge)
 	}
 }
 
 // homeHandler returns a handler for home page requests.
 func homeHandler(service interfaces.StaticFileService) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		acceptEncoding := c.GetHeader("Accept-Encoding")
-		var data []byte
-		var contentType string
-		var err error
-
-		// Check if browser supports gzip, and fetch pre-compressed gzip content
-		if acceptEncoding != "" && strings.Contains(acceptEncoding, "gzip") {
-			data, contentType, err = service.GetFileGzip("index.html")
-			if err == nil && len(data) > 0 {
-				c.Header("Content-Encoding", "gzip")
-				c.Header("Vary", "Accept-Encoding")
-			}
-		}
-
-		if len(data) == 0 {
-			data, contentType, err = service.GetFile("index.html")
-		}
-
-		if err != nil {
-			c.Status(http.StatusNotFound)
-			return
-		}
-
-		c.Header("Content-Type", contentType)
-		c.Header("ETag", service.GetETag("index.html"))
-		c.Header("Cache-Control", "public, max-age=3600")
-		c.Data(http.StatusOK, "", data)
+		serveStatic(c, service, "index.html", homeCacheMaxAge)
 	}
+}
+
+// serveStatic 统一处理静态资源响应：内容协商 → 取变体 → 条件请求 → 缓存头。
+// 未压缩 / gzip / 未来的 zstd 都走同一条路径，Content-Encoding 只反映实际发送的编码，
+// 不再出现“变体缺失却仍声明 gzip”的情况。
+func serveStatic(c *gin.Context, service interfaces.StaticFileService, path string, maxAge int) {
+	if !service.FileExists(path) {
+		c.Status(http.StatusNotFound)
+		return
+	}
+
+	body, contentType, encoding := pickVariant(c.GetHeader("Accept-Encoding"), service, path)
+	if body == nil {
+		c.Status(http.StatusNotFound)
+		return
+	}
+
+	etag := etagForEncoding(service.GetETag(path), encoding)
+
+	// Vary 必加：否则中间缓存可能把压缩内容发给不支持的客户端。
+	c.Header("Vary", "Accept-Encoding")
+	c.Header("ETag", etag)
+	c.Header("Content-Type", contentType)
+	c.Header("Cache-Control", fmt.Sprintf("public, max-age=%d", maxAge))
+	if encoding != "" {
+		c.Header("Content-Encoding", encoding)
+	}
+
+	if c.GetHeader("If-None-Match") == etag {
+		c.Status(http.StatusNotModified)
+		return
+	}
+
+	c.Data(http.StatusOK, "", body)
+}
+
+// pickVariant 按 Accept-Encoding 与服务端已有变体选出实际发送的编码。
+// 客户端最想要的编码若没有对应变体（压缩无收益的文件不保留变体），
+// 自动降级到下一个可接受的编码，最后回退到未压缩内容。
+func pickVariant(acceptEncoding string, service interfaces.StaticFileService, path string) ([]byte, string, string) {
+	candidates := service.Encodings()
+	for len(candidates) > 0 {
+		encoding := compression.Negotiate(acceptEncoding, candidates)
+		if encoding == "" {
+			break
+		}
+		if body, contentType, err := service.GetFileEncoded(path, encoding); err == nil {
+			return body, contentType, encoding
+		}
+		candidates = withoutEncoding(candidates, encoding)
+	}
+
+	body, contentType, err := service.GetFile(path)
+	if err != nil {
+		return nil, "", ""
+	}
+	return body, contentType, ""
+}
+
+// withoutEncoding 从候选列表里移除一个编码，用于跳过没有变体的编码。
+func withoutEncoding(encodings []string, target string) []string {
+	remaining := make([]string, 0, len(encodings))
+	for _, encoding := range encodings {
+		if encoding != target {
+			remaining = append(remaining, encoding)
+		}
+	}
+	return remaining
+}
+
+// etagForEncoding 为不同编码生成独立 ETag（"1a2b" → "1a2b-gzip"）。
+// 各编码共用同一个 ETag 会让中间缓存把一种编码的内容当成另一种命中。
+func etagForEncoding(etag, encoding string) string {
+	if etag == "" || encoding == "" {
+		return etag
+	}
+	return strings.TrimSuffix(etag, `"`) + "-" + encoding + `"`
 }
 
 // metricsHandler returns a handler for metrics requests.
