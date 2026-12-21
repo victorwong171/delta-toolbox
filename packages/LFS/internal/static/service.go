@@ -12,13 +12,16 @@ import (
 )
 
 // Service implements interfaces.StaticFileService for serving static files.
-// It supports file caching, gzip compression, and ETag validation.
+//
+// 启动阶段把每个可压缩资源预压缩成多个 Content-Encoding 变体（zstd / gzip …），
+// 请求阶段只做一次 map 查找，零额外 CPU 开销、零额外分配。
 type Service struct {
 	fs           embed.FS
 	subPath      string
 	cache        map[string]*cachedFile
 	mutex        sync.RWMutex
-	compressor   interfaces.Compressor
+	compressors  []interfaces.Compressor
+	encodings    []string
 	mimeTypes    map[string]string
 	compressible map[string]bool
 }
@@ -28,19 +31,36 @@ type cachedFile struct {
 	data        []byte
 	contentType string
 	etag        string
-	gzipData    []byte
+	// encoded 保存各 Content-Encoding 对应的压缩结果。
+	// 只保留“确实变小”的变体，压缩后反而更大的文件不进缓存。
+	encoded map[string][]byte
 }
 
 // NewService creates and returns a new static file service instance.
-// fs is the embedded file system, subPath is the sub-path, compressor is used for compression.
-func NewService(fs embed.FS, subPath string, compressor interfaces.Compressor) interfaces.StaticFileService {
+// fs 是嵌入的文件系统，subPath 是子路径，compressors 是可为静态资源预压缩的压缩器，
+// 传入顺序即内容协商优先级（例如 zstd、gzip）。
+func NewService(fs embed.FS, subPath string, compressors ...interfaces.Compressor) interfaces.StaticFileService {
 	service := &Service{
 		fs:           fs,
 		subPath:      subPath,
 		cache:        make(map[string]*cachedFile),
-		compressor:   compressor,
 		mimeTypes:    make(map[string]string),
 		compressible: make(map[string]bool),
+	}
+
+	// 去重（同一编码只保留优先级最高的实例）并记录编码顺序。
+	seen := make(map[string]bool, len(compressors))
+	for _, compressor := range compressors {
+		if compressor == nil {
+			continue
+		}
+		enc := compressor.ContentEncoding()
+		if seen[enc] {
+			continue
+		}
+		seen[enc] = true
+		service.compressors = append(service.compressors, compressor)
+		service.encodings = append(service.encodings, enc)
 	}
 
 	// Initialize MIME types
@@ -73,8 +93,9 @@ func (s *Service) initMimeTypes() {
 }
 
 // initCompressibleTypes initializes the list of compressible file types.
+// 注意：woff/woff2 本身就是压缩格式，重复压缩收益为负，故不列入。
 func (s *Service) initCompressibleTypes() {
-	types := []string{".html", ".css", ".js", ".svg", ".txt", ".json", ".xml"}
+	types := []string{".html", ".css", ".js", ".svg", ".txt", ".json", ".xml", ".map"}
 	for _, t := range types {
 		s.compressible[t] = true
 	}
@@ -100,7 +121,7 @@ func (s *Service) preloadFiles() {
 	}
 }
 
-// cacheFile loads a single file into memory cache.
+// cacheFile loads a single file into memory cache and pre-compresses it.
 func (s *Service) cacheFile(fsys fs.FS, fileName string) error {
 	data, err := fs.ReadFile(fsys, fileName)
 	if err != nil {
@@ -111,11 +132,17 @@ func (s *Service) cacheFile(fsys fs.FS, fileName string) error {
 	contentType := s.getMimeType(ext)
 	etag := fmt.Sprintf(`"%x"`, len(data))
 
-	var gzipData []byte
-	if s.compressible[ext] && s.compressor != nil {
-		gzipData, err = s.compressor.Compress(data)
-		if err != nil {
-			gzipData = nil
+	var encoded map[string][]byte
+	if s.compressible[ext] && len(s.compressors) > 0 {
+		encoded = make(map[string][]byte, len(s.compressors))
+		for _, compressor := range s.compressors {
+			compressed, err := compressor.Compress(data)
+			if err != nil || len(compressed) >= len(data) {
+				// 压缩失败或没有收益时不保留该变体，
+				// 请求会自然降级到下一个编码，最后回退到未压缩内容。
+				continue
+			}
+			encoded[compressor.ContentEncoding()] = compressed
 		}
 	}
 
@@ -124,7 +151,7 @@ func (s *Service) cacheFile(fsys fs.FS, fileName string) error {
 		data:        data,
 		contentType: contentType,
 		etag:        etag,
-		gzipData:    gzipData,
+		encoded:     encoded,
 	}
 	s.mutex.Unlock()
 
@@ -152,8 +179,10 @@ func (s *Service) GetFile(path string) ([]byte, string, error) {
 	return file.data, file.contentType, nil
 }
 
-// GetFileGzip gets the compressed static file content.
-func (s *Service) GetFileGzip(path string) ([]byte, string, error) {
+// GetFileEncoded 获取指定 Content-Encoding 变体的内容。
+// encoding 为空或 "identity" 时返回未压缩内容；该编码没有可用变体时返回错误，
+// 调用方应降级到其他编码或调用 GetFile。
+func (s *Service) GetFileEncoded(path, encoding string) ([]byte, string, error) {
 	s.mutex.RLock()
 	file, exists := s.cache[path]
 	s.mutex.RUnlock()
@@ -162,11 +191,30 @@ func (s *Service) GetFileGzip(path string) ([]byte, string, error) {
 		return nil, "", fmt.Errorf("file not found: %s", path)
 	}
 
-	if len(file.gzipData) > 0 {
-		return file.gzipData, file.contentType, nil
+	if encoding == "" || encoding == "identity" {
+		return file.data, file.contentType, nil
 	}
 
-	return file.data, file.contentType, nil
+	compressed, ok := file.encoded[encoding]
+	if !ok || len(compressed) == 0 {
+		return nil, "", fmt.Errorf("encoding %q not available for %s", encoding, path)
+	}
+
+	return compressed, file.contentType, nil
+}
+
+// GetFileGzip 获取 gzip 压缩后的静态文件内容。
+//
+// Deprecated: 使用 GetFileEncoded(path, "gzip")，以便同时支持 zstd 等其他编码。
+func (s *Service) GetFileGzip(path string) ([]byte, string, error) {
+	return s.GetFileEncoded(path, "gzip")
+}
+
+// Encodings 返回已预压缩的内容编码列表，顺序即优先级（从高到低）。
+func (s *Service) Encodings() []string {
+	encodings := make([]string, len(s.encodings))
+	copy(encodings, s.encodings)
+	return encodings
 }
 
 // GetETag returns the file's ETag value for cache validation.

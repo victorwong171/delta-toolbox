@@ -11,9 +11,19 @@ type StaticFileService interface {
 	// 返回文件内容、Content-Type和错误。
 	GetFile(path string) ([]byte, string, error)
 
-	// GetFileGzip 获取压缩后的静态文件内容。
-	// 返回压缩后的内容、Content-Type和错误。
+	// GetFileEncoded 获取指定 Content-Encoding 变体的静态文件内容。
+	// encoding 必须来自 Encodings()；传入空字符串（或 "identity"）返回未压缩内容。
+	// 该编码没有可用变体时返回错误，调用方应回退到 GetFile。
+	GetFileEncoded(path, encoding string) ([]byte, string, error)
+
+	// GetFileGzip 获取 gzip 压缩后的静态文件内容。
+	//
+	// Deprecated: 使用 GetFileEncoded(path, "gzip")，以支持 zstd 等多种编码。
 	GetFileGzip(path string) ([]byte, string, error)
+
+	// Encodings 返回服务端已预压缩的内容编码列表，按优先级从高到低排列。
+	// 返回空切片表示未启用压缩。
+	Encodings() []string
 
 	// GetETag 返回文件的ETag值，用于缓存验证。
 	GetETag(path string) string
