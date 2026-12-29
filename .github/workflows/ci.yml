@@ -1,0 +1,103 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [master]
+  schedule:
+    - cron: "17 1 * * 1" # 每周一 09:17（北京时间），只跑 vuln
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  modules:
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    outputs:
+      list: ${{ steps.find.outputs.list }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: find
+        name: 列出 packages 下的 Go 模块
+        run: |
+          set -euo pipefail
+          list=$(printf '%s\n' packages/*/go.mod | xargs -n1 dirname | jq -Rnc '[inputs]')
+          echo "$list"
+          echo "list=$list" >> "$GITHUB_OUTPUT"
+
+  check:
+    needs: modules
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        module: ${{ fromJSON(needs.modules.outputs.list) }}
+    defaults:
+      run:
+        working-directory: ${{ matrix.module }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # lint 需要与 origin/master 比较
+          persist-credentials: false
+      - uses: jdx/mise-action@52c224d3fd1306f28093070a2459b5ad26d3fcf7 # v5.8.0
+        with:
+          version: 2026.12.21
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+            ~/.cache/golangci-lint
+          key: go-${{ runner.os }}-${{ runner.arch }}-${{ matrix.module }}-${{ hashFiles('.mise.toml', format('{0}/go.sum', matrix.module)) }}
+          restore-keys: |
+            go-${{ runner.os }}-${{ runner.arch }}-${{ matrix.module }}-
+      - name: 格式检查
+        run: mise run fmt:check
+      - name: go vet
+        run: mise run vet
+      - name: golangci-lint
+        run: mise run lint
+      - name: 测试（race）
+        run: mise run test
+      - name: 构建
+        run: mise run build
+
+  # 分支保护只需要求这一个检查；增减模块时不用改规则。
+  ci-ok:
+    needs: [modules, check]
+    if: always() && github.event_name != 'schedule'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    steps:
+      - name: 确认全部模块通过
+        env:
+          MODULES: ${{ needs.modules.result }}
+          CHECK: ${{ needs.check.result }}
+        run: |
+          echo "modules=$MODULES check=$CHECK"
+          [ "$MODULES" = success ] && [ "$CHECK" = success ]
+
+  # 新漏洞随时会公布，所以不设为必需检查，避免卡住无关的 PR。
+  vuln:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@52c224d3fd1306f28093070a2459b5ad26d3fcf7 # v5.8.0
+        with:
+          version: 2026.12.21
+      - name: govulncheck
+        run: mise run vuln

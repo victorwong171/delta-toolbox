@@ -71,7 +71,22 @@ go work sync
   go run ./packages/game-prioritizer
   ```
 
-### 2. 新增子项目
+### 2. 推送前检查
+工具版本和检查命令都写在 `.mise.toml` 里，GitHub CI 运行同样的任务。首次使用先在根目录安装工具：
+```bash
+mise trust && mise install
+```
+然后在推送前运行：
+```bash
+mise run ci     # 对全部模块检查格式、vet、lint、测试（race）和构建
+mise run vuln   # 已知漏洞扫描（CI 中不阻塞合并）
+```
+只检查一个模块时，进入该目录再运行单个任务，例如 `cd packages/LFS && mise run test`。`mise run fmt` 会直接修正格式。
+
+* lint 只报告相对 `origin/master` 新增的问题；查看历史问题用 `mise run lint:all`。
+* 检查时不使用 `go.work`，所以跨模块引用需要在 `go.mod` 里写 `replace`，否则 CI 找不到本地模块。
+
+### 3. 新增子项目
 如果您需要在大仓中新增一个服务或工具包：
 1. 在 `packages/` 目录下创建新目录并初始化 `go.mod`：
    ```bash
@@ -86,7 +101,7 @@ go work sync
 3. 执行 `go work sync` 同步依赖。
 4. 修改大仓根目录下的 `init_workspace.*` 脚本，将新路径 `./packages/my-new-tool` 追加进去，以便其他团队成员克隆后一键初始化。
 
-### 3. 公共类库引用 (跨模块调用)
+### 4. 公共类库引用 (跨模块调用)
 如果未来需要在大仓内引入跨项目公共类库（例如 `packages/common`）：
 1. 在调用方（如 `packages/net-inspect/go.mod`）中引入公共模块：
    ```go
