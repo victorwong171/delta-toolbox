@@ -36,4 +36,3 @@ func NewTagger(input, format string) (Tagger, error) {
 
 	return tagger, err
 }
-

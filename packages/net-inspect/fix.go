@@ -22,4 +22,3 @@ func confirmFix(promptText string, scanner *bufio.Scanner) bool {
 		fmt.Println(getT(FixConfirmHint))
 	}
 }
-

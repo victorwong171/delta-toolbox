@@ -190,7 +190,7 @@ func (c *Client) readPump() {
 			if msg.Nickname != "" {
 				c.nickname = msg.Nickname
 			}
-			
+
 			// 广播加入聊天室的消息（带上用户自定义的昵称）
 			joinMsg := ChatMessage{
 				Type:      "join",

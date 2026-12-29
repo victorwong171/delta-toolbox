@@ -8,14 +8,14 @@ import (
 )
 
 type Config struct {
-	PollingIntervalMs   int      `json:"polling_interval_ms"`
-	BoostPriority       string   `json:"boost_priority"` // "High" or "AboveNormal"
-	FuzzyTolerance      int      `json:"fuzzy_tolerance"`
-	BoostAnyForeground  bool     `json:"boost_any_foreground"`
-	RestoreOnFocusLoss  bool     `json:"restore_on_focus_loss"`
-	Blacklist           []string `json:"blacklist"`
-	Whitelist           []string `json:"whitelist"`
-	SwitchAudioDevice   string   `json:"switch_audio_device"`
+	PollingIntervalMs  int      `json:"polling_interval_ms"`
+	BoostPriority      string   `json:"boost_priority"` // "High" or "AboveNormal"
+	FuzzyTolerance     int      `json:"fuzzy_tolerance"`
+	BoostAnyForeground bool     `json:"boost_any_foreground"`
+	RestoreOnFocusLoss bool     `json:"restore_on_focus_loss"`
+	Blacklist          []string `json:"blacklist"`
+	Whitelist          []string `json:"whitelist"`
+	SwitchAudioDevice  string   `json:"switch_audio_device"`
 }
 
 func DefaultConfig() *Config {
@@ -30,7 +30,7 @@ func DefaultConfig() *Config {
 			// Browsers
 			"chrome.exe", "msedge.exe", "firefox.exe", "opera.exe", "brave.exe",
 			"vivaldi.exe", "safari.exe", "iexplore.exe", "librewolf.exe", "waterfox.exe",
-			
+
 			// System components
 			"explorer.exe", "taskmgr.exe", "cmd.exe", "powershell.exe", "conhost.exe",
 			"searchhost.exe", "startmenuexperiencehost.exe", "shellexperiencehost.exe",

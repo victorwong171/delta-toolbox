@@ -427,4 +427,3 @@ func diagnoseDNS(report *DiagnosticReport) {
 		}
 	}
 }
-
