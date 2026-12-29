@@ -83,11 +83,11 @@ func (z *ZstdCompressor) Compress(data []byte) ([]byte, error) {
 	defer z.releaseEncoder(enc)
 
 	dst := z.acquireSlice()
+	// 容量够用时 encoded 与 dst 共用底层数组，必须等拷贝完成后才能归还，
+	// 否则并发请求会改写尚未拷贝的结果。
+	defer z.releaseSlice(dst)
 	// EncodeAll 不做错误返回：它只在无法分配内存时 panic，编码本身不存在失败分支。
 	encoded := enc.EncodeAll(data, dst)
-	// 归还的是容量载体 dst：即便 EncodeAll 因容量不足换了新数组，
-	// 把旧数组放回池里也是安全的，而 encoded 的内存不会被跨请求复用。
-	z.releaseSlice(dst)
 
 	if len(encoded) >= len(data) {
 		return data, nil
