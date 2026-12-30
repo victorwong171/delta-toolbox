@@ -21,7 +21,7 @@ func newPlatformKeepAwake() *platformKeepAwake {
 func (k *platformKeepAwake) start() {
 	kernel32 := syscall.NewLazyDLL("kernel32.dll")
 	setThreadExecutionState := kernel32.NewProc("SetThreadExecutionState")
-	
+
 	// Prevent system sleep, but allow display sleep
 	r, _, err := setThreadExecutionState.Call(uintptr(esSystemRequired | esContinuous))
 	if r == 0 {
@@ -32,7 +32,7 @@ func (k *platformKeepAwake) start() {
 func (k *platformKeepAwake) stop() {
 	kernel32 := syscall.NewLazyDLL("kernel32.dll")
 	setThreadExecutionState := kernel32.NewProc("SetThreadExecutionState")
-	
+
 	// Restore default power savings behavior
 	r, _, err := setThreadExecutionState.Call(uintptr(esContinuous))
 	if r == 0 {

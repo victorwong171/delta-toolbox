@@ -88,4 +88,3 @@ func (m *Mp3Tagger) Save() error {
 	_ = m.tag.Close()
 	return err
 }
-

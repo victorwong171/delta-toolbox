@@ -1,10 +1,119 @@
 # delta-toolbox 工程工具链声明
 #
-# 作用：把 Go 版本固化到仓库，本地开发、GoLand、CI 使用同一份工具链。
+# 作用：把 Go 与检查工具的版本、检查命令固化到仓库，本地开发、GoLand、CI 使用同一份。
 # 优先级：项目 .mise.toml > 全局 ~/.config/mise/config.toml
 #
 # 个人想临时换版本，写 mise.local.toml（不要提交），别改本文件。
 # 各包 go.mod 的 `go` 指令是语言特性下限（1.24 / 1.24.1），本文件锁定实际执行工具链。
 
 [tools]
-go = "1.24.13"
+go = "1.26.12"
+golangci-lint = "2.16.0"
+"go:golang.org/x/vuln/cmd/govulncheck" = "1.11.0"
+
+[env]
+GOTOOLCHAIN = "local"
+
+# 除 ci、vuln 外，任务都作用于当前目录所在的模块，例如：
+#   cd packages/LFS && mise run lint
+#
+# GOWORK=off：go.work 不入库，关掉它才能让本地与 CI 选到相同的依赖版本。
+# 部分文件只在特定系统编译（game-prioritizer 主要是 Windows 代码），
+# 所以 vet、lint、build 会依次覆盖三个系统。
+
+[tasks.fmt]
+description = "格式化当前模块"
+dir = "{{cwd}}"
+env = { GOWORK = "off" }
+run = "golangci-lint fmt"
+
+[tasks."fmt:check"]
+description = "检查当前模块的格式"
+dir = "{{cwd}}"
+env = { GOWORK = "off" }
+run = "golangci-lint fmt --diff"
+
+[tasks.vet]
+description = "go vet（linux / darwin / windows）"
+dir = "{{cwd}}"
+env = { GOWORK = "off", CGO_ENABLED = "0" }
+run = '''
+set -eu
+for os in linux darwin windows; do
+  echo "GOOS=$os"
+  GOOS=$os go vet ./...
+done
+'''
+
+[tasks.lint]
+description = "golangci-lint，只报告相对 origin/master 新增的问题"
+dir = "{{cwd}}"
+env = { GOWORK = "off", CGO_ENABLED = "0" }
+run = '''
+set -eu
+for os in linux darwin windows; do
+  echo "GOOS=$os"
+  GOOS=$os golangci-lint run --new-from-merge-base=origin/master
+done
+'''
+
+[tasks."lint:all"]
+description = "golangci-lint，报告当前模块的全部问题（含历史问题）"
+dir = "{{cwd}}"
+env = { GOWORK = "off", CGO_ENABLED = "0" }
+run = '''
+set -u
+status=0
+for os in linux darwin windows; do
+  echo "GOOS=$os"
+  GOOS=$os golangci-lint run || status=1
+done
+exit $status
+'''
+
+[tasks.test]
+description = "带竞争检测的测试"
+dir = "{{cwd}}"
+env = { GOWORK = "off" }
+run = "go test -race -shuffle=on ./..."
+
+[tasks.build]
+description = "构建（linux / darwin / windows），不保留产物"
+dir = "{{cwd}}"
+env = { GOWORK = "off", CGO_ENABLED = "0" }
+run = '''
+set -eu
+for os in linux darwin windows; do
+  echo "GOOS=$os"
+  GOOS=$os go build -trimpath -o /dev/null ./...
+done
+'''
+
+[tasks.vuln]
+description = "对全部模块运行 govulncheck"
+dir = "{{config_root}}"
+env = { GOWORK = "off" }
+run = '''
+set -u
+status=0
+for mod in packages/*/go.mod; do
+  dir=$(dirname "$mod")
+  echo "==> $dir"
+  (cd "$dir" && govulncheck ./...) || status=1
+done
+exit $status
+'''
+
+[tasks.ci]
+description = "推送前运行：对全部模块执行与 GitHub CI 必需检查相同的任务"
+dir = "{{config_root}}"
+run = '''
+set -eu
+for mod in packages/*/go.mod; do
+  dir=$(dirname "$mod")
+  for task in fmt:check vet lint test build; do
+    echo "==> $dir: $task"
+    (cd "$dir" && mise run "$task")
+  done
+done
+'''

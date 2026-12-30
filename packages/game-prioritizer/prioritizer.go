@@ -7,8 +7,8 @@ import (
 )
 
 type Prioritizer struct {
-	config             *Config
-	osPrioritizer      OSPrioritizer
+	config        *Config
+	osPrioritizer OSPrioritizer
 }
 
 // OSPrioritizer defines the platform-specific operations.

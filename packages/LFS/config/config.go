@@ -11,7 +11,7 @@ import (
 // Config represents the application configuration.
 type Config struct {
 	StoragePath string `json:"storage_path"` // File storage path
-	EnableMD5   bool   `json:"enable_md5"`    // Enable MD5 validation
+	EnableMD5   bool   `json:"enable_md5"`   // Enable MD5 validation
 }
 
 // LoadConfig loads configuration from a configuration file or environment variables.

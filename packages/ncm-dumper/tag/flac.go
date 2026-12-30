@@ -125,4 +125,3 @@ func (f *FlacTagger) Save() error {
 	f.setVorbisCommentMeta(&block)
 	return f.file.Save(f.path)
 }
-

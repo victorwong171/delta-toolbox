@@ -42,9 +42,6 @@ target
 # Website
 site-build
 
-# go mod package manager
-/go.sum
-
 # Go executables
 cmd/ncmdump/bin/*
 

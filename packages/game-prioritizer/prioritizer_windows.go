@@ -14,14 +14,14 @@ import (
 )
 
 var (
-	user32                         = windows.NewLazySystemDLL("user32.dll")
-	procGetForegroundWindow        = user32.NewProc("GetForegroundWindow")
-	procGetWindowThreadProcessId   = user32.NewProc("GetWindowThreadProcessId")
-	procGetWindowRect              = user32.NewProc("GetWindowRect")
-	procMonitorFromWindow          = user32.NewProc("MonitorFromWindow")
-	procGetMonitorInfoW            = user32.NewProc("GetMonitorInfoW")
-	procIsWindowVisible            = user32.NewProc("IsWindowVisible")
-	procGetClassNameW              = user32.NewProc("GetClassNameW")
+	user32                       = windows.NewLazySystemDLL("user32.dll")
+	procGetForegroundWindow      = user32.NewProc("GetForegroundWindow")
+	procGetWindowThreadProcessId = user32.NewProc("GetWindowThreadProcessId")
+	procGetWindowRect            = user32.NewProc("GetWindowRect")
+	procMonitorFromWindow        = user32.NewProc("MonitorFromWindow")
+	procGetMonitorInfoW          = user32.NewProc("GetMonitorInfoW")
+	procIsWindowVisible          = user32.NewProc("IsWindowVisible")
+	procGetClassNameW            = user32.NewProc("GetClassNameW")
 
 	kernel32                       = windows.NewLazySystemDLL("kernel32.dll")
 	procQueryFullProcessImageNameW = kernel32.NewProc("QueryFullProcessImageNameW")
@@ -281,7 +281,7 @@ func abs(n int32) int32 {
 }
 
 const (
-	CLSCTX_ALL              = 0x17
+	CLSCTX_ALL               = 0x17
 	COINIT_APARTMENTTHREADED = 0x2
 )
 
@@ -360,13 +360,13 @@ type IMMDevice struct {
 	vtbl *immDeviceVtbl
 }
 type immDeviceVtbl struct {
-	QueryInterface     uintptr
-	AddRef             uintptr
-	Release            uintptr
-	Activate           uintptr
-	OpenPropertyStore  uintptr
-	GetId              uintptr
-	GetState           uintptr
+	QueryInterface    uintptr
+	AddRef            uintptr
+	Release           uintptr
+	Activate          uintptr
+	OpenPropertyStore uintptr
+	GetId             uintptr
+	GetState          uintptr
 }
 
 type IPropertyStore struct {

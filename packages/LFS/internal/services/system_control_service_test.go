@@ -169,7 +169,7 @@ func TestTransferActivityAndOnCompleteShutdown(t *testing.T) {
 
 	// 结束最后一个任务
 	service.OnTransferEnd()
-	
+
 	// 给一点协程切换的时间
 	time.Sleep(50 * time.Millisecond)
 
@@ -238,4 +238,3 @@ func TestTransferEndWithScheduledShutdown(t *testing.T) {
 		t.Errorf("Expected shutdown mode to remain 'scheduled' after transfer end, got %v", status["shutdown_mode"])
 	}
 }
-
