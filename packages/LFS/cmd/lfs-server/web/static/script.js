@@ -683,11 +683,16 @@ function createFileTreeItem(file) {
             e.stopPropagation();
             updateBatchDownloadBtnState();
         });
-        wrapper.appendChild(checkbox);
+        // 外包一层热区，窄屏和触屏才能在不放大勾选框视觉尺寸的前提下点到约 44px
+        const hit = document.createElement('label');
+        hit.className = 'file-select-hit';
+        hit.addEventListener('click', (e) => e.stopPropagation());
+        hit.appendChild(checkbox);
+        wrapper.appendChild(hit);
     } else {
         // 文件夹占位占个空框，保证对齐
         const emptyBox = document.createElement('div');
-        emptyBox.style.width = '17px';
+        emptyBox.className = 'file-select-spacer';
         wrapper.appendChild(emptyBox);
     }
     
