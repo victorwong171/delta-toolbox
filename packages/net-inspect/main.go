@@ -178,7 +178,7 @@ func printColored(level string, format string, args ...interface{}) {
 		out = os.Stderr
 	}
 	if !colorEnabled {
-		fmt.Fprintf(out, format+"\n", args...)
+		_, _ = fmt.Fprintf(out, format+"\n", args...)
 		return
 	}
 	var color string
@@ -195,7 +195,7 @@ func printColored(level string, format string, args ...interface{}) {
 		color = "\033[0m"
 	}
 	reset := "\033[0m"
-	fmt.Fprintf(out, "%s"+format+"%s\n", append([]interface{}{color}, append(args, reset)...)...)
+	_, _ = fmt.Fprintf(out, "%s"+format+"%s\n", append([]interface{}{color}, append(args, reset)...)...)
 }
 
 func main() {

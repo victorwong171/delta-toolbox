@@ -22,10 +22,10 @@ func mtuProbeSupported() bool {
 	return true
 }
 
-func runTimedCommand(timeout time.Duration, name string, args ...string) (string, error) {
+func runTimedCommand(timeout time.Duration, args ...string) (string, error) {
 	ctx, cancel := withTimeout(timeout)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, name, args...)
+	cmd := exec.CommandContext(ctx, "ping", args...) //nolint:gosec // binary is ping; callers validate IP arguments
 	var out bytes.Buffer
 	cmd.Stdout = &out
 	cmd.Stderr = &out
@@ -93,7 +93,7 @@ func testPingDF(target string, size int, sourceIP string) (bool, error) {
 	if sourceIP != "" && !validProbeIP(sourceIP) {
 		return false, fmt.Errorf("invalid source address")
 	}
-	output, err := runTimedCommand(commandTimeout, "ping", args...)
+	output, err := runTimedCommand(commandTimeout, args...)
 	if err != nil {
 		if strings.Contains(output, "too long") || strings.Contains(output, "Message too long") || strings.Contains(output, "frag") {
 			return false, nil // fragmented
@@ -229,7 +229,7 @@ func probePing(sourceIP, target string) (time.Duration, float64) {
 	if strings.Contains(sourceIP, ":") {
 		args = append([]string{"-6"}, args...)
 	}
-	output, _ := runTimedCommand(commandTimeout, "ping", args...)
+	output, _ := runTimedCommand(commandTimeout, args...)
 	return parsePingOutput(output)
 }
 
@@ -245,7 +245,7 @@ func runFinalGatewayPing(report *DiagnosticReport) {
 	if strings.Contains(report.SelectedAdapterIP, ":") {
 		args = append([]string{"-6"}, args...)
 	}
-	output, _ := runTimedCommand(commandTimeout, "ping", args...)
+	output, _ := runTimedCommand(commandTimeout, args...)
 	report.GatewayLatency, report.GatewayLoss = parsePingOutput(output)
 }
 

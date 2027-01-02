@@ -9,11 +9,11 @@ import (
 )
 
 func isHostsWritable() bool {
-	file, err := os.OpenFile(getHostsPath(), os.O_WRONLY, 0666)
+	file, err := os.OpenFile(getHostsPath(), os.O_WRONLY, 0)
 	if err != nil {
 		return false
 	}
-	file.Close()
+	_ = file.Close()
 	return true
 }
 

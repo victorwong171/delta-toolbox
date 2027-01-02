@@ -495,7 +495,7 @@ func containsIP(ips []string, want string) bool {
 
 func diagnoseHosts(report *DiagnosticReport) {
 	hostsPath := getHostsPath()
-	data, err := os.ReadFile(hostsPath)
+	data, err := os.ReadFile(hostsPath) //nolint:gosec // path is the platform hosts file, not user input
 	if err != nil {
 		report.markFailed()
 		printColored("danger", getT(ResultDanger), "Failed to read hosts file: "+err.Error())

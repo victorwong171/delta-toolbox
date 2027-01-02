@@ -12,11 +12,11 @@ import (
 
 func isHostsWritable() bool {
 	hostsPath := getHostsPath()
-	file, err := os.OpenFile(hostsPath, os.O_WRONLY, 0666)
+	file, err := os.OpenFile(hostsPath, os.O_WRONLY, 0) //nolint:gosec // path is the platform hosts file
 	if err != nil {
 		return false
 	}
-	file.Close()
+	_ = file.Close()
 	return true
 }
 
@@ -86,9 +86,9 @@ func runFixes(report *DiagnosticReport, scanner *bufio.Scanner, interactive bool
 				printColored("danger", "%s", getT(AdminRequired))
 			} else {
 				printColored("info", "Releasing IP on %s...", adapter)
-				_ = exec.Command("ipconfig", "/release", adapter).Run()
+				_ = exec.Command("ipconfig", "/release", adapter).Run() //nolint:gosec // adapter name comes from the OS adapter list
 				printColored("info", "Renewing IP on %s...", adapter)
-				cmd := exec.Command("ipconfig", "/renew", adapter)
+				cmd := exec.Command("ipconfig", "/renew", adapter) //nolint:gosec // adapter name comes from the OS adapter list
 				if err := cmd.Run(); err == nil {
 					printColored("success", getT(FixSuccess), "IP address renewed on "+adapter+".")
 				} else {

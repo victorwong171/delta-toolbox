@@ -56,17 +56,17 @@ func TestDetectClashConfigPrefersRuntimeFile(t *testing.T) {
 	t.Setenv("LOCALAPPDATA", "")
 
 	runtimeDir := filepath.Join(home, ".local", "share", "io.github.clash-verge-rev.clash-verge-rev")
-	if err := os.MkdirAll(runtimeDir, 0755); err != nil {
+	if err := os.MkdirAll(runtimeDir, 0700); err != nil {
 		t.Fatal(err)
 	}
 	staleDir := filepath.Join(home, ".config", "clash")
-	if err := os.MkdirAll(staleDir, 0755); err != nil {
+	if err := os.MkdirAll(staleDir, 0700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(staleDir, "config.yaml"), []byte("external-controller: 127.0.0.1:9090\nsecret: stale-secret\n"), 0644); err != nil {
+	if err := os.WriteFile(filepath.Join(staleDir, "config.yaml"), []byte("external-controller: 127.0.0.1:9090\nsecret: stale-secret\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(runtimeDir, "clash-verge.yaml"), []byte("external-controller: 127.0.0.1:19097\nsecret: runtime-secret\n"), 0644); err != nil {
+	if err := os.WriteFile(filepath.Join(runtimeDir, "clash-verge.yaml"), []byte("external-controller: 127.0.0.1:19097\nsecret: runtime-secret\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
 
@@ -88,10 +88,10 @@ func TestResolveClashSecretUsesDetectedSecret(t *testing.T) {
 	t.Setenv("CLASH_SECRET", "")
 
 	dir := filepath.Join(home, ".config", "mihomo")
-	if err := os.MkdirAll(dir, 0755); err != nil {
+	if err := os.MkdirAll(dir, 0700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "config.yaml"), []byte("external-controller: 127.0.0.1:9090\nsecret: from-config\n"), 0644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "config.yaml"), []byte("external-controller: 127.0.0.1:9090\nsecret: from-config\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
 

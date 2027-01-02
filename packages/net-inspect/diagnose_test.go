@@ -125,7 +125,7 @@ func TestRemoveFlaggedHostsMappingsKeepsOtherLines(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "hosts")
 	original := "127.0.0.1 localhost\n192.168.1.20 github.com\n10.0.0.8 keep.internal\n8.8.8.8 www.google.com ads.example\n"
-	if err := os.WriteFile(path, []byte(original), 0644); err != nil {
+	if err := os.WriteFile(path, []byte(original), 0600); err != nil {
 		t.Fatal(err)
 	}
 
@@ -137,7 +137,7 @@ func TestRemoveFlaggedHostsMappingsKeepsOtherLines(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	got, err := os.ReadFile(path)
+	got, err := os.ReadFile(path) //nolint:gosec // test reads the temp hosts file it just wrote
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -156,14 +156,14 @@ func TestRemoveFlaggedHostsMappingsKeepsOtherLines(t *testing.T) {
 func TestBackupHostsFileDoesNotOverwriteStableBackup(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "hosts")
-	if err := os.WriteFile(path, []byte("first\n"), 0644); err != nil {
+	if err := os.WriteFile(path, []byte("first\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	first, err := backupHostsFile(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(path, []byte("second\n"), 0644); err != nil {
+	if err := os.WriteFile(path, []byte("second\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	second, err := backupHostsFile(path)
@@ -173,7 +173,7 @@ func TestBackupHostsFileDoesNotOverwriteStableBackup(t *testing.T) {
 	if first == second {
 		t.Fatalf("expected a new timestamped backup, both were %s", first)
 	}
-	stable, err := os.ReadFile(path + ".bak")
+	stable, err := os.ReadFile(path + ".bak") //nolint:gosec // test reads the backup beside the temp hosts file
 	if err != nil {
 		t.Fatal(err)
 	}

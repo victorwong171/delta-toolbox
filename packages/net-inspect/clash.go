@@ -170,7 +170,7 @@ func controllerReachable(controller string) bool {
 	if err != nil {
 		return false
 	}
-	conn.Close()
+	_ = conn.Close()
 	return true
 }
 
@@ -280,7 +280,7 @@ func warnIfSecretOverHTTP(apiURL, secret string) {
 }
 
 func readLimitedBody(resp *http.Response) ([]byte, error) {
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	return io.ReadAll(io.LimitReader(resp.Body, clashResponseLimit))
 }
 
@@ -299,7 +299,7 @@ func fetchProxies(ctx context.Context, apiURL, secret string) (map[string]ProxyD
 		return nil, err
 	}
 	if resp.StatusCode != http.StatusOK {
-		resp.Body.Close()
+		_ = resp.Body.Close()
 		return nil, fmt.Errorf("HTTP status %d", resp.StatusCode)
 	}
 	body, err := readLimitedBody(resp)
@@ -337,7 +337,7 @@ func testProxyDelay(ctx context.Context, apiURL, secret, name, targetURL string,
 		return 0, err
 	}
 	if resp.StatusCode != http.StatusOK {
-		resp.Body.Close()
+		_ = resp.Body.Close()
 		return 0, fmt.Errorf("HTTP status %d", resp.StatusCode)
 	}
 	body, err := readLimitedBody(resp)

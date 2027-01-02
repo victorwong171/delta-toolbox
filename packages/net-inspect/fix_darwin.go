@@ -14,11 +14,11 @@ import (
 
 func isHostsWritable() bool {
 	hostsPath := getHostsPath()
-	file, err := os.OpenFile(hostsPath, os.O_WRONLY, 0666)
+	file, err := os.OpenFile(hostsPath, os.O_WRONLY, 0) //nolint:gosec // path is the platform hosts file
 	if err != nil {
 		return false
 	}
-	file.Close()
+	_ = file.Close()
 	return true
 }
 
@@ -37,12 +37,8 @@ func disableMacProxy() error {
 		if service == "" || strings.Contains(service, "*") || strings.Contains(service, "An asterisk") {
 			continue
 		}
-		for _, args := range [][]string{
-			{"-setwebproxystate", service, "off"},
-			{"-setsecurewebproxystate", service, "off"},
-			{"-setautoproxyurlstate", service, "off"},
-		} {
-			if err := exec.Command("networksetup", args...).Run(); err != nil {
+		for _, flag := range []string{"-setwebproxystate", "-setsecurewebproxystate", "-setautoproxyurlstate"} {
+			if err := exec.Command("networksetup", flag, service, "off").Run(); err != nil { //nolint:gosec // service comes from networksetup
 				failures = append(failures, service+": "+err.Error())
 				continue
 			}

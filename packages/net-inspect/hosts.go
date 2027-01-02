@@ -7,15 +7,25 @@ import (
 	"time"
 )
 
+func hostsPerm(hostsPath string) os.FileMode {
+	info, err := os.Stat(hostsPath)
+	if err != nil {
+		return 0644
+	}
+	return info.Mode().Perm()
+}
+
 func backupHostsFile(hostsPath string) (string, error) {
-	data, err := os.ReadFile(hostsPath)
+	data, err := os.ReadFile(hostsPath) //nolint:gosec // path is the platform hosts file, not user input
 	if err != nil {
 		return "", err
 	}
 
+	perm := hostsPerm(hostsPath)
 	stableBackup := hostsPath + ".bak"
 	if _, err := os.Stat(stableBackup); os.IsNotExist(err) {
-		if err := os.WriteFile(stableBackup, data, 0644); err != nil {
+		// Hosts backups must stay readable the same way the system hosts file is.
+		if err := os.WriteFile(stableBackup, data, perm); err != nil { //nolint:gosec // backup sits next to the hosts file
 			return "", err
 		}
 	} else if err != nil {
@@ -24,7 +34,7 @@ func backupHostsFile(hostsPath string) (string, error) {
 
 	stamp := time.Now().Format("20060102-150405.000000000")
 	uniqueBackup := fmt.Sprintf("%s.bak.%s", hostsPath, stamp)
-	if err := os.WriteFile(uniqueBackup, data, 0644); err != nil {
+	if err := os.WriteFile(uniqueBackup, data, perm); err != nil { //nolint:gosec // backup sits next to the hosts file
 		return "", err
 	}
 	return uniqueBackup, nil
@@ -34,7 +44,7 @@ func removeFlaggedHostsMappings(hostsPath string, anomalies []HostsAnomaly) erro
 	if len(anomalies) == 0 {
 		return nil
 	}
-	data, err := os.ReadFile(hostsPath)
+	data, err := os.ReadFile(hostsPath) //nolint:gosec // path is the platform hosts file, not user input
 	if err != nil {
 		return err
 	}
@@ -89,15 +99,12 @@ func removeFlaggedHostsMappings(hostsPath string, anomalies []HostsAnomaly) erro
 		return fmt.Errorf("no flagged hosts mappings were found to remove")
 	}
 
-	mode := os.FileMode(0644)
-	if info, err := os.Stat(hostsPath); err == nil {
-		mode = info.Mode()
-	}
+	mode := hostsPerm(hostsPath)
 	content := strings.Join(lines, "\n")
 	if !strings.HasSuffix(content, "\n") {
 		content += "\n"
 	}
-	return os.WriteFile(hostsPath, []byte(content), mode)
+	return os.WriteFile(hostsPath, []byte(content), mode) //nolint:gosec // path is the platform hosts file, not user input
 }
 
 func applyHostsFix(anomalies []HostsAnomaly) error {

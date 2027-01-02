@@ -45,10 +45,10 @@ func mtuProbeSupported() bool {
 	return true
 }
 
-func runTimedCommand(timeout time.Duration, name string, args ...string) (string, error) {
+func runTimedCommand(timeout time.Duration, args ...string) (string, error) {
 	ctx, cancel := withTimeout(timeout)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, name, args...)
+	cmd := exec.CommandContext(ctx, "ping", args...) //nolint:gosec // binary is ping; callers validate IP arguments
 	var out bytes.Buffer
 	cmd.Stdout = &out
 	cmd.Stderr = &out
@@ -116,7 +116,7 @@ func probePing(sourceIP, target string) (time.Duration, float64) {
 	if strings.Contains(sourceIP, ":") {
 		args = append([]string{"-6"}, args...)
 	}
-	output, _ := runTimedCommand(commandTimeout, "ping", args...)
+	output, _ := runTimedCommand(commandTimeout, args...)
 	return parsePingOutput(output)
 }
 
@@ -132,7 +132,7 @@ func runFinalGatewayPing(report *DiagnosticReport) {
 	if strings.Contains(report.SelectedAdapterIP, ":") {
 		args = append([]string{"-6"}, args...)
 	}
-	output, _ := runTimedCommand(commandTimeout, "ping", args...)
+	output, _ := runTimedCommand(commandTimeout, args...)
 	report.GatewayLatency, report.GatewayLoss = parsePingOutput(output)
 }
 
@@ -212,7 +212,7 @@ func testPingDF(target string, size int, sourceIP string) (bool, error) {
 		}
 		args = append(args, "-S", sourceIP)
 	}
-	output, _ := runTimedCommand(commandTimeout, "ping", args...)
+	output, _ := runTimedCommand(commandTimeout, args...)
 	if strings.Contains(output, "Reply from") || strings.Contains(output, "来自") || strings.Contains(output, "bytes=") || strings.Contains(output, "字节=") {
 		return true, nil
 	}
