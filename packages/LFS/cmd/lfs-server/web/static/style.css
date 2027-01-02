@@ -29,12 +29,24 @@
     
     --transition-fast: 0.15s ease;
     --transition-normal: 0.25s cubic-bezier(0.4, 0, 0.2, 1);
+
+    --touch-min: 44px;
+    --font-body-tablet: 15px;
+    --font-body-phone: 16px;
+    --font-aux-tablet: 14px;
+    --font-aux-phone: 14px;
+    --font-label-min: 13px;
 }
 
 * {
     margin: 0;
     padding: 0;
     box-sizing: border-box;
+}
+
+html {
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
 }
 
 body {
@@ -657,6 +669,15 @@ body {
 }
 
 /* Checkbox design styling */
+.file-select-hit,
+.file-select-spacer {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 17px;
+    flex-shrink: 0;
+}
+
 .file-select-checkbox {
     margin-right: 2px;
     cursor: pointer;
@@ -1223,10 +1244,183 @@ body {
 
 /* ==========================================================================
    Responsive Design
+   Laptop (>1024px) keeps the two-column layout, type, and density above.
    ========================================================================== */
 @media (max-width: 1024px) {
     .dashboard-grid {
-        grid-template-columns: 1fr;
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    .left-column-grid,
+    .right-column-grid,
+    .panel,
+    .dashboard-grid {
+        min-width: 0;
+    }
+
+    .app-header {
+        flex-direction: column;
+        align-items: flex-start;
+        gap: 12px;
+    }
+
+    .header-desc,
+    .flex-header,
+    .header-actions,
+    .queue-header,
+    .chat-meta,
+    .shutdown-config-row,
+    .shutdown-buttons-row,
+    .display-buttons-row {
+        flex-wrap: wrap;
+    }
+
+    .flex-header,
+    .queue-header {
+        gap: 12px;
+        align-items: flex-start;
+    }
+
+    .header-actions {
+        width: 100%;
+    }
+
+    .logo-text h1 {
+        font-size: 26px;
+    }
+
+    .panel-header h2 {
+        font-size: 20px;
+    }
+
+    .btn {
+        min-height: var(--touch-min);
+        font-size: 16px;
+        padding: 10px 16px;
+    }
+
+    .btn-send {
+        width: var(--touch-min);
+        height: var(--touch-min);
+    }
+
+    #drop-area h3,
+    .queue-header h3,
+    .task-filename,
+    .file-tree-item-name,
+    .chat-message,
+    .search-input,
+    .chat-input,
+    .modal-input,
+    .system-select,
+    .system-input,
+    .success-message,
+    .error-message,
+    .info-message,
+    .empty-list,
+    .loading-placeholder,
+    .empty-queue-placeholder {
+        font-size: var(--font-body-tablet);
+    }
+
+    #drop-area p,
+    .task-size,
+    .task-progress-details,
+    .file-tree-item-info,
+    .sub-logo,
+    .app-footer,
+    .chat-message.join,
+    .chat-message.leave,
+    .countdown-bar,
+    .status-card-value.value-small {
+        font-size: var(--font-aux-tablet);
+    }
+
+    .badge,
+    .task-status-badge,
+    .chat-status,
+    .chat-msg-header,
+    .nickname-badge,
+    .status-card-label,
+    .control-label {
+        font-size: var(--font-label-min);
+    }
+
+    .search-input,
+    .chat-input,
+    .modal-input,
+    .system-select,
+    .system-input {
+        min-height: var(--touch-min);
+        font-size: 16px;
+    }
+
+    .nickname-badge,
+    .modal-actions .btn {
+        min-height: var(--touch-min);
+    }
+
+    .task-btn {
+        width: var(--touch-min);
+        height: var(--touch-min);
+        font-size: 16px;
+    }
+
+    .task-actions {
+        gap: 8px;
+    }
+
+    .file-tree-item-wrapper {
+        min-height: var(--touch-min);
+        padding: 8px 10px;
+    }
+
+    .file-select-hit,
+    .file-select-spacer {
+        width: var(--touch-min);
+        height: var(--touch-min);
+    }
+
+    .file-select-checkbox {
+        width: 20px;
+        height: 20px;
+        margin-right: 0;
+    }
+
+    .file-tree-item-actions {
+        opacity: 1;
+    }
+
+    .file-tree-action-link {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        min-width: var(--touch-min);
+        min-height: var(--touch-min);
+        font-size: 16px;
+        padding: 8px;
+    }
+
+    .file-tree-children {
+        margin-left: 10px;
+        padding-left: 8px;
+    }
+
+    .system-status-grid {
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+
+    .delay-input-wrapper {
+        width: auto;
+        min-width: 150px;
+    }
+
+    .system-input {
+        width: 72px;
+    }
+
+    .chat-messages {
+        height: 280px;
     }
 }
 
@@ -1235,20 +1429,255 @@ body {
         padding: 12px;
         gap: 16px;
     }
-    
+
     .app-header {
-        flex-direction: column;
-        gap: 12px;
-        align-items: flex-start;
         padding: 14px;
     }
-    
+
     .panel {
         padding: 16px;
         gap: 16px;
     }
-    
+
+    .logo-text h1 {
+        font-size: 24px;
+    }
+
+    .panel-header h2 {
+        font-size: 18px;
+    }
+
+    .header-desc {
+        width: 100%;
+    }
+
+    #drop-area {
+        padding: 24px 16px;
+    }
+
+    #select-files-btn,
+    #upload-button {
+        width: 100%;
+    }
+
+    .queue-header {
+        flex-direction: column;
+        align-items: stretch;
+    }
+
+    .task-card-row {
+        flex-wrap: wrap;
+    }
+
+    .files-panel .flex-header,
+    .chat-panel .flex-header {
+        flex-direction: column;
+        align-items: stretch;
+    }
+
+    .header-actions .btn {
+        flex: 1 1 auto;
+    }
+
+    #drop-area h3,
+    .queue-header h3,
+    .task-filename,
+    .file-tree-item-name,
+    .chat-message,
+    .search-input,
+    .chat-input,
+    .modal-input,
+    .system-select,
+    .system-input,
+    .success-message,
+    .error-message,
+    .info-message,
+    .empty-list,
+    .loading-placeholder,
+    .empty-queue-placeholder,
+    .chat-msg-content {
+        font-size: var(--font-body-phone);
+    }
+
+    #drop-area p,
+    .task-size,
+    .task-progress-details,
+    .file-tree-item-info,
+    .sub-logo,
+    .app-footer,
+    .chat-message.join,
+    .chat-message.leave,
+    .countdown-bar,
+    .status-card-value.value-small {
+        font-size: var(--font-aux-phone);
+    }
+
+    .system-status-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+    .shutdown-config-row {
+        flex-direction: column;
+        align-items: stretch;
+    }
+
+    .system-select,
+    .delay-input-wrapper {
+        width: 100%;
+        max-width: 100%;
+        min-width: 0;
+    }
+
+    .delay-input-wrapper {
+        flex-shrink: 1;
+    }
+
+    .system-input {
+        flex: 1 1 0;
+        width: auto;
+        min-width: 0;
+    }
+
+    .select-unit {
+        width: 96px;
+        max-width: 45%;
+        flex: 0 1 96px;
+        min-width: 0;
+    }
+
+    .modal-input,
+    .modal-actions .btn {
+        min-height: var(--touch-min);
+    }
+
+    .file-tree-item-wrapper {
+        display: grid;
+        grid-template-columns: var(--touch-min) 22px minmax(0, 1fr) var(--touch-min);
+        grid-template-rows: auto auto;
+        column-gap: 8px;
+        row-gap: 2px;
+        align-items: center;
+    }
+
+    .file-select-hit,
+    .file-select-spacer {
+        grid-column: 1;
+        grid-row: 1 / span 2;
+    }
+
+    .file-tree-item-icon {
+        grid-column: 2;
+        grid-row: 1;
+    }
+
+    .file-tree-item-name {
+        grid-column: 3;
+        grid-row: 1;
+    }
+
+    .file-tree-item-info {
+        grid-column: 3;
+        grid-row: 2;
+    }
+
+    .file-tree-item-actions {
+        grid-column: 4;
+        grid-row: 1 / span 2;
+        opacity: 1;
+    }
+
+    #file-tree-container {
+        max-height: none;
+    }
+
+    .upload-queue-list {
+        max-height: none;
+    }
+
+    .chat-message {
+        max-width: 90%;
+    }
+
     .chat-messages {
-        height: 240px;
+        height: 260px;
+    }
+
+    .chat-meta {
+        width: 100%;
+    }
+}
+
+@media (max-width: 480px) {
+    .system-status-grid {
+        grid-template-columns: 1fr;
+    }
+
+    .shutdown-buttons-row,
+    .display-buttons-row {
+        flex-direction: column;
+    }
+
+    .shutdown-buttons-row .btn,
+    .display-buttons-row .btn {
+        width: 100%;
+    }
+}
+
+@media (hover: none), (pointer: coarse) {
+    .btn,
+    .nickname-badge,
+    .search-input,
+    .chat-input,
+    .modal-input,
+    .system-select,
+    .system-input {
+        min-height: var(--touch-min);
+    }
+
+    .btn {
+        font-size: 16px;
+    }
+
+    .btn-send,
+    .task-btn {
+        width: var(--touch-min);
+        height: var(--touch-min);
+    }
+
+    .search-input,
+    .chat-input,
+    .modal-input,
+    .system-select,
+    .system-input {
+        font-size: 16px;
+    }
+
+    .file-tree-item-wrapper {
+        min-height: var(--touch-min);
+    }
+
+    .file-select-hit,
+    .file-select-spacer {
+        width: var(--touch-min);
+        height: var(--touch-min);
+    }
+
+    .file-select-checkbox {
+        width: 20px;
+        height: 20px;
+        margin-right: 0;
+    }
+
+    .file-tree-item-actions {
+        opacity: 1;
+    }
+
+    .file-tree-action-link {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        min-width: var(--touch-min);
+        min-height: var(--touch-min);
+        padding: 8px;
     }
 }
