@@ -12,98 +12,54 @@ import (
 
 func isHostsWritable() bool {
 	hostsPath := getHostsPath()
-	file, err := os.OpenFile(hostsPath, os.O_WRONLY, 0666)
+	file, err := os.OpenFile(hostsPath, os.O_WRONLY, 0) //nolint:gosec // path is the platform hosts file
 	if err != nil {
 		return false
 	}
-	file.Close()
+	_ = file.Close()
 	return true
 }
 
-func restoreDefaultHosts() error {
-	hostsPath := getHostsPath()
-	bakPath := hostsPath + ".bak"
-
-	data, err := os.ReadFile(hostsPath)
-	if err != nil {
-		return err
-	}
-
-	err = os.WriteFile(bakPath, data, 0644)
-	if err != nil {
-		return err
-	}
-
-	defaultContent := `# Copyright (c) 1993-2009 Microsoft Corp.
-#
-# This is a sample HOSTS file used by Microsoft TCP/IP for Windows.
-#
-# This file contains the mappings of IP addresses to host names. Each
-# entry should be kept on an individual line. The IP address should
-# be placed in the first column followed by the corresponding host name.
-# The IP address and the host name should be separated by at least one
-# space.
-#
-# Additionally, comments (such as these) may be inserted on individual
-# lines or following the machine name denoted by a '#' symbol.
-#
-# For example:
-#
-#      102.54.94.97     rhino.acme.com          # source server
-#       38.25.63.10     x.acme.com              # x client host
-
-# localhost name resolution is handled within DNS itself.
-#	127.0.0.1       localhost
-#	::1             localhost
-`
-	return os.WriteFile(hostsPath, []byte(defaultContent), 0644)
-}
-
-func runFixes(report *DiagnosticReport, scanner *bufio.Scanner) {
+func runFixes(report *DiagnosticReport, scanner *bufio.Scanner, interactive bool) {
 	anyIssues := false
 
-	// Fix 1: Orphaned Proxy
 	if report.ProxyIsOrphaned {
 		anyIssues = true
 		prompt := fmt.Sprintf(getT(FixPrompt), "Disable System Proxy / 禁用系统代理")
-		if confirmFix(prompt, scanner) {
+		if confirmFix(prompt, scanner, interactive) {
 			cmd := exec.Command("reg", "add", "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings", "/v", "ProxyEnable", "/t", "REG_DWORD", "/d", "0", "/f")
 			if err := cmd.Run(); err == nil {
 				printColored("success", getT(FixSuccess), "System Proxy disabled.")
 			} else {
 				printColored("danger", getT(FixFailed), err.Error())
 			}
-		} else {
+		} else if interactive {
 			fmt.Println(getT(FixSkipped))
 		}
 	}
 
-	// Fix 2: Hosts File anomalies
 	if len(report.HostsAnomalies) > 0 {
 		anyIssues = true
-		prompt := fmt.Sprintf(getT(FixPrompt), "Restore Default Hosts File / 还原默认 Hosts 文件")
-		if confirmFix(prompt, scanner) {
+		prompt := fmt.Sprintf(getT(FixPrompt), "Remove flagged Hosts mappings / 仅删除已标记的 Hosts 映射")
+		if confirmFix(prompt, scanner, interactive) {
 			if !isAdminOrRoot() || !isHostsWritable() {
 				printColored("danger", "%s", getT(AdminRequired))
+			} else if err := applyHostsFix(report.HostsAnomalies); err == nil {
+				printColored("success", getT(FixSuccess), "Flagged hosts mappings removed.")
 			} else {
-				if err := restoreDefaultHosts(); err == nil {
-					printColored("success", getT(FixSuccess), fmt.Sprintf("Hosts restored. Original backed up to hosts.bak"))
-				} else {
-					printColored("danger", getT(FixFailed), err.Error())
-				}
+				printColored("danger", getT(FixFailed), err.Error())
 			}
-		} else {
+		} else if interactive {
 			fmt.Println(getT(FixSkipped))
 		}
 	}
 
-	// Fix 3: Flush DNS (Recommended for DNS slow-down, packet loss, or hijacking)
-	if report.DNSHijacked || report.GatewayLoss > 0 || report.LocalDNSSpeed > 100*time.Millisecond {
+	if report.DNSHijacked || report.DNSFailed || report.GatewayLoss > 0 || report.LocalDNSSpeed > 100*time.Millisecond {
 		anyIssues = true
 		prompt := fmt.Sprintf(getT(FixPrompt), "Flush DNS Cache / 清理 DNS 缓存")
-		if confirmFix(prompt, scanner) {
+		if confirmFix(prompt, scanner, interactive) {
 			if !isAdminOrRoot() {
-				printColored("warning", "Running without Administrator privileges. Flush DNS might fail. / 未检测到管理员权限，清理 DNS 缓存可能会失败。")
+				printColored("warning", "Running without Administrator privileges. Flush DNS might fail.")
 			}
 			cmd := exec.Command("ipconfig", "/flushdns")
 			if err := cmd.Run(); err == nil {
@@ -111,35 +67,38 @@ func runFixes(report *DiagnosticReport, scanner *bufio.Scanner) {
 			} else {
 				printColored("danger", getT(FixFailed), err.Error())
 			}
-		} else {
+		} else if interactive {
 			fmt.Println(getT(FixSkipped))
 		}
 	}
 
-	// Fix 4: Renew DHCP configuration (Only suggested for severe packet loss or Gateway unreachability)
-	if report.GatewayLoss == 100 {
+	if report.GatewayProbed && report.GatewayLoss == 100 {
 		anyIssues = true
-		prompt := fmt.Sprintf(getT(FixPrompt), "Release & Renew DHCP IP Lease (Network will drop briefly) / 释放并重新获取 IP 地址")
-		if confirmFix(prompt, scanner) {
-			if !isAdminOrRoot() {
+		adapter := report.SelectedAdapterName
+		if adapter == "" {
+			adapter = report.AdapterName
+		}
+		prompt := fmt.Sprintf(getT(FixPrompt), "Release & Renew DHCP IP Lease on the selected adapter / 仅对所选网卡重新获取 IP")
+		if confirmFix(prompt, scanner, interactive) {
+			if adapter == "" {
+				printColored("danger", getT(FixFailed), "No selected adapter is available, so DHCP renew was not applied to every interface.")
+			} else if !isAdminOrRoot() {
 				printColored("danger", "%s", getT(AdminRequired))
 			} else {
-				printColored("info", "Releasing IP...")
-				_ = exec.Command("ipconfig", "/release").Run()
-				printColored("info", "Renewing IP...")
-				cmd := exec.Command("ipconfig", "/renew")
+				printColored("info", "Releasing IP on %s...", adapter)
+				_ = exec.Command("ipconfig", "/release", adapter).Run() //nolint:gosec // adapter name comes from the OS adapter list
+				printColored("info", "Renewing IP on %s...", adapter)
+				cmd := exec.Command("ipconfig", "/renew", adapter) //nolint:gosec // adapter name comes from the OS adapter list
 				if err := cmd.Run(); err == nil {
-					printColored("success", getT(FixSuccess), "IP address renewed.")
+					printColored("success", getT(FixSuccess), "IP address renewed on "+adapter+".")
 				} else {
 					printColored("danger", getT(FixFailed), err.Error())
 				}
 			}
-		} else {
+		} else if interactive {
 			fmt.Println(getT(FixSkipped))
 		}
 	}
 
-	if !anyIssues {
-		printColored("success", "No issues found that require automated remediation fixes. Your system configurations look good! / 未发现需要修复的配置问题。")
-	}
+	printFixSummary(report, anyIssues, interactive)
 }

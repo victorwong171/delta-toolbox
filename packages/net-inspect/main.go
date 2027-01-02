@@ -2,12 +2,26 @@ package main
 
 import (
 	"bufio"
+	"encoding/json"
 	"flag"
 	"fmt"
 	"os"
 	"strings"
 	"time"
 )
+
+const appVersion = "1.1.0"
+
+var colorEnabled = true
+var quietOutput = false
+
+func stdoutIsTerminal() bool {
+	return fileIsTerminal(os.Stdout)
+}
+
+func stdinIsTerminal() bool {
+	return fileIsTerminal(os.Stdin)
+}
 
 type Lang string
 
@@ -72,7 +86,7 @@ var translations = map[Lang]map[TransKey]string{
 		CategoryProxy:        "[4] 代理与拦截器检测",
 		CategoryHosts:        "[5] Hosts 文件审计",
 		CategoryDNS:          "[6] DNS 健康度与劫持检测",
-		Scanning:             "正在扫描 [%s]...",
+		Scanning:             "正在扫描 %s...",
 		ScanComplete:         "所有诊断已完成！",
 		ResultSuccess:        " [✔] 正常: %s",
 		ResultWarning:        " [⚠] 警告: %s",
@@ -111,7 +125,7 @@ var translations = map[Lang]map[TransKey]string{
 		CategoryProxy:        "[4] Proxy & Interceptor Diagnostic",
 		CategoryHosts:        "[5] Hosts File Auditor",
 		CategoryDNS:          "[6] DNS Health & Hijacking Audit",
-		Scanning:             "Scanning [%s]...",
+		Scanning:             "Scanning %s...",
 		ScanComplete:         "All diagnostics completed!",
 		ResultSuccess:        " [✔] Normal: %s",
 		ResultWarning:        " [⚠] Warning: %s",
@@ -159,55 +173,77 @@ func detectLanguage() {
 }
 
 func printColored(level string, format string, args ...interface{}) {
+	out := os.Stdout
+	if quietOutput {
+		out = os.Stderr
+	}
+	if !colorEnabled {
+		_, _ = fmt.Fprintf(out, format+"\n", args...)
+		return
+	}
 	var color string
 	switch level {
 	case "success":
-		color = "\033[32m" // Green
+		color = "\033[32m"
 	case "warning":
-		color = "\033[33m" // Yellow
+		color = "\033[33m"
 	case "danger":
-		color = "\033[31m" // Red
+		color = "\033[31m"
 	case "info":
-		color = "\033[36m" // Cyan
+		color = "\033[36m"
 	default:
 		color = "\033[0m"
 	}
 	reset := "\033[0m"
-	fmt.Printf("%s"+format+"%s\n", append([]interface{}{color}, append(args, reset)...)...)
+	_, _ = fmt.Fprintf(out, "%s"+format+"%s\n", append([]interface{}{color}, append(args, reset)...)...)
 }
 
 func main() {
 	// CLI Flag parsing
 	clashMode := flag.Bool("clash", false, "Enable Clash Verge all-node latency testing mode / 开启 Clash Verge 全节点延迟测试模式")
 	clashHosts := flag.String("clash-hosts", "http://www.google.com/generate_204,https://www.github.com", "Comma-separated target hosts/URLs for latency testing / 逗号分隔的延迟测试目标 URL")
-	clashAPI := flag.String("clash-api", "", "Manual Clash controller URL (e.g. http://127.0.0.1:7897) / 手动指定 Clash API 控制器地址")
+	clashAPI := flag.String("clash-api", "", "Manual Clash controller URL (e.g. http://127.0.0.1:9097) / 手动指定 Clash API 控制器地址")
 	clashSecret := flag.String("clash-secret", "", "Manual Clash controller secret / 手动指定 Clash 密钥")
 	clashConcurrency := flag.Int("clash-concurrency", 15, "Max concurrent latency tests / 最大并发测试协程数")
 	clashTimeout := flag.Int("clash-timeout", 3000, "Timeout for each latency test in ms / 每个测试的超时时间 (毫秒)")
+	jsonOut := flag.Bool("json", false, "Print machine-readable JSON and skip interactive prompts / 输出 JSON 并跳过交互确认")
+	showVersion := flag.Bool("version", false, "Print version and exit / 打印版本后退出")
 
 	flag.Parse()
 
-	enableAnsiColor()
-	detectLanguage()
-
-	// If Clash mode is requested, run it and exit
-	if *clashMode {
-		runClashTest(*clashHosts, *clashAPI, *clashSecret, *clashConcurrency, *clashTimeout)
+	if *showVersion {
+		fmt.Println(appVersion)
 		return
 	}
 
-	fmt.Println(getT(Title))
-	fmt.Printf(getT(SystemInfo)+"\n", string(currentLang), time.Now().Format("2006-01-02 15:04:05"))
-	fmt.Println(strings.Repeat("-", 60))
+	enableAnsiColor()
+	colorEnabled = stdoutIsTerminal() && os.Getenv("NO_COLOR") == ""
+	detectLanguage()
+
+	if *clashMode {
+		quietOutput = *jsonOut
+		if err := runClashTest(*clashHosts, *clashAPI, *clashSecret, *clashConcurrency, *clashTimeout, *jsonOut); err != nil {
+			os.Exit(1)
+		}
+		return
+	}
+
+	interactive := stdinIsTerminal() && !*jsonOut
+	quietOutput = *jsonOut
+	if !*jsonOut {
+		fmt.Println(getT(Title))
+		fmt.Printf(getT(SystemInfo)+"\n", string(currentLang), time.Now().Format("2006-01-02 15:04:05"))
+		fmt.Println(strings.Repeat("-", 60))
+	}
 
 	report := &DiagnosticReport{}
+	scanner := bufio.NewScanner(os.Stdin)
 
-	// Run Diagnostics
 	runDiagnosticStep(CategoryLink, func() {
 		diagnoseLink(report)
 	})
 
-	selectAdapterInteractive(report)
+	selectAdapterInteractive(report, scanner, interactive)
 
 	runDiagnosticStep(CategoryMTU, func() {
 		diagnoseMTU(report)
@@ -229,42 +265,67 @@ func main() {
 		diagnoseDNS(report)
 	})
 
-	fmt.Println("\n" + getT(ScanComplete))
-	fmt.Println(strings.Repeat("=", 60))
+	if !*jsonOut {
+		fmt.Println("\n" + getT(ScanComplete))
+		fmt.Println(strings.Repeat("=", 60))
+		runFixes(report, scanner, interactive)
+	}
 
-	// Remediations Interactive Phase
-	scanner := bufio.NewScanner(os.Stdin)
-	runFixes(report, scanner)
+	if *jsonOut {
+		enc := json.NewEncoder(os.Stdout)
+		enc.SetIndent("", "  ")
+		if err := enc.Encode(report); err != nil {
+			os.Exit(1)
+		}
+	} else if interactive {
+		fmt.Println(getT(PressAnyKey))
+		_ = scanner.Scan()
+	}
 
-	fmt.Println(getT(PressAnyKey))
-	_, _ = os.Stdin.Read(make([]byte, 1))
+	if report.Failed {
+		os.Exit(1)
+	}
 }
 
 func runDiagnosticStep(catKey TransKey, fn func()) {
+	if quietOutput {
+		fn()
+		return
+	}
+	if !stdoutIsTerminal() {
+		fn()
+		fmt.Println(getT(catKey))
+		return
+	}
 	fmt.Printf(getT(Scanning)+"\r", getT(catKey))
 	fn()
-	// Clear the scanning line and print the category header
 	fmt.Printf("\r\033[K%s\n", getT(catKey))
 }
 
-func selectAdapterInteractive(report *DiagnosticReport) {
+func selectAdapterInteractive(report *DiagnosticReport, scanner *bufio.Scanner, interactive bool) {
 	if len(report.Adapters) == 0 {
+		if !report.GatewayKnown {
+			report.markFailed()
+			if !quietOutput {
+				printColored("warning", getT(ResultWarning), "No usable network adapter or default gateway was found.")
+			}
+		}
 		return
 	}
 
-	fmt.Println()
-	printColored("info", getT(AdapterListHeader))
-	for i, ad := range report.Adapters {
-		internetStatus := "Failed"
-		if ad.InternetOK {
-			internetStatus = "OK"
+	if !quietOutput {
+		fmt.Println()
+		printColored("info", getT(AdapterListHeader))
+		for i, ad := range report.Adapters {
+			internetStatus := "Failed"
+			if ad.InternetOK {
+				internetStatus = "OK"
+			}
+			printColored("info", "  "+getT(AdapterListItem), i+1, ad.Name, ad.IPv4Address, ad.Gateway, ad.Status, internetStatus)
 		}
-		statusStr := ad.Status
-		printColored("info", "  "+getT(AdapterListItem), i+1, ad.Name, ad.IPv4Address, ad.Gateway, statusStr, internetStatus)
+		fmt.Println()
 	}
-	fmt.Println()
 
-	scanner := bufio.NewScanner(os.Stdin)
 	var selectedAd *Adapter
 
 	// Find default working adapter
@@ -304,7 +365,13 @@ func selectAdapterInteractive(report *DiagnosticReport) {
 		}
 	}
 
-	if defaultIdx >= 0 && defaultIdx < len(report.Adapters) {
+	if !interactive {
+		if defaultIdx >= 0 {
+			selectedAd = &report.Adapters[defaultIdx]
+		} else if len(report.Adapters) > 0 {
+			selectedAd = &report.Adapters[0]
+		}
+	} else if defaultIdx >= 0 && defaultIdx < len(report.Adapters) {
 		defAd := report.Adapters[defaultIdx]
 		prompt := fmt.Sprintf(getT(DefaultAdapterPrompt), defaultIdx+1, defAd.Name, defAd.IPv4Address)
 		for {
@@ -323,7 +390,7 @@ func selectAdapterInteractive(report *DiagnosticReport) {
 		}
 	}
 
-	if selectedAd == nil {
+	if selectedAd == nil && interactive {
 		prompt := fmt.Sprintf(getT(SelectAdapterPrompt), len(report.Adapters))
 		for {
 			fmt.Print(prompt)
@@ -353,20 +420,35 @@ func selectAdapterInteractive(report *DiagnosticReport) {
 		// Run final 4-packet gateway ping for detailed stats
 		if report.GatewayIP != "" && report.SelectedAdapterIP != "" {
 			runFinalGatewayPing(report)
+			report.GatewayProbed = true
+			report.GatewayKnown = true
 		} else {
 			report.GatewayLatency = selectedAd.GatewayLatency
 			report.GatewayLoss = selectedAd.GatewayLoss
+			report.GatewayProbed = selectedAd.Gateway != ""
 		}
 
-		printColored("success", "\n[✔] 已选择网卡 / Selected Adapter: %s (%s)", selectedAd.Name, selectedAd.IPv4Address)
+		if !quietOutput {
+			printColored("success", "\n[✔] 已选择网卡 / Selected Adapter: %s (%s)", selectedAd.Name, selectedAd.IPv4Address)
+		}
 	}
 
-	// Print physical link & gateway diagnostic summary
-	if report.GatewayLoss == 0 {
-		printColored("success", getT(ResultSuccess), fmt.Sprintf(getT(GatewayPing), report.GatewayIP, fmt.Sprintf("%dms", report.GatewayLatency/time.Millisecond), fmt.Sprintf("%.0f%%", report.GatewayLoss)))
+	if quietOutput {
+		if !report.GatewayProbed || report.GatewayLoss >= 100 {
+			report.markFailed()
+		}
+		return
+	}
+
+	if !report.GatewayProbed {
+		report.markFailed()
+		printColored("warning", getT(ResultWarning), "Gateway reachability was not measured.")
+	} else if report.GatewayLoss == 0 {
+		printColored("success", getT(ResultSuccess), fmt.Sprintf(getT(GatewayPing), report.GatewayIP, formatLatency(report.GatewayLatency), fmt.Sprintf("%.0f%%", report.GatewayLoss)))
 	} else if report.GatewayLoss < 100 {
-		printColored("warning", getT(ResultWarning), fmt.Sprintf(getT(GatewayPing), report.GatewayIP, fmt.Sprintf("%dms", report.GatewayLatency/time.Millisecond), fmt.Sprintf("%.0f%%", report.GatewayLoss)))
+		printColored("warning", getT(ResultWarning), fmt.Sprintf(getT(GatewayPing), report.GatewayIP, formatLatency(report.GatewayLatency), fmt.Sprintf("%.0f%%", report.GatewayLoss)))
 	} else {
+		report.markFailed()
 		printColored("danger", getT(ResultDanger), fmt.Sprintf(getT(GatewayPing), report.GatewayIP, "N/A", "100%"))
 	}
 
@@ -380,6 +462,8 @@ func selectAdapterInteractive(report *DiagnosticReport) {
 			}
 		}
 		if isDegraded {
+			report.LinkDegraded = true
+			report.noteManual("ethernet link negotiated at 100 Mbps or slower")
 			printColored("warning", getT(ResultWarning), fmt.Sprintf(getT(LinkSpeed), report.AdapterName, report.AdapterSpeed, "Degraded (Negotiated at <=100Mbps Ethernet)"))
 		} else {
 			printColored("success", getT(ResultSuccess), fmt.Sprintf(getT(LinkSpeed), report.AdapterName, report.AdapterSpeed, "OK"))

@@ -36,6 +36,24 @@ func enableAnsiColor() {
 
 	mode |= 0x0004 // ENABLE_VIRTUAL_TERMINAL_PROCESSING
 	_, _, _ = procSetConsoleMode.Call(uintptr(handle), uintptr(mode))
+
+	procSetConsoleOutputCP := kernel32.NewProc("SetConsoleOutputCP")
+	_, _, _ = procSetConsoleOutputCP.Call(65001)
+}
+
+func mtuProbeSupported() bool {
+	return true
+}
+
+func runTimedCommand(timeout time.Duration, args ...string) (string, error) {
+	ctx, cancel := withTimeout(timeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "ping", args...) //nolint:gosec // binary is ping; callers validate IP arguments
+	var out bytes.Buffer
+	cmd.Stdout = &out
+	cmd.Stderr = &out
+	err := cmd.Run()
+	return out.String(), err
 }
 
 func detectLanguagePlatform() bool {
@@ -56,17 +74,8 @@ func getHostsPath() string {
 }
 
 func isAdminOrRoot() bool {
-	// A simple and reliable way to check for admin privileges on Windows
-	// is to try to run a command that requires it, such as "fsutil dirty query <drive>:"
-	drive := os.Getenv("SystemDrive")
-	if drive == "" {
-		drive = "C:"
-	}
-	cmd := exec.Command("fsutil", "dirty", "query", drive)
-	if err := cmd.Run(); err == nil {
-		return true
-	}
-	return false
+	ret, _, _ := syscall.NewLazyDLL("shell32.dll").NewProc("IsUserAnAdmin").Call()
+	return ret != 0
 }
 
 func getNetAdapters() ([]Adapter, error) {
@@ -100,39 +109,31 @@ func getNetAdapters() ([]Adapter, error) {
 }
 
 func probePing(sourceIP, target string) (time.Duration, float64) {
-	if sourceIP == "" || target == "" {
+	if !validProbeIP(sourceIP) || !validProbeIP(target) {
 		return 0, 100.0
 	}
-	isIPv6 := strings.Contains(sourceIP, ":")
-	var cmdStr string
-	if isIPv6 {
-		cmdStr = fmt.Sprintf("[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; ping -6 -n 2 -w 500 -S %s %s", sourceIP, target)
-	} else {
-		cmdStr = fmt.Sprintf("[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; ping -n 2 -w 500 -S %s %s", sourceIP, target)
+	args := []string{"-n", "2", "-w", "500", "-S", sourceIP, target}
+	if strings.Contains(sourceIP, ":") {
+		args = append([]string{"-6"}, args...)
 	}
-	cmd := exec.Command("powershell", "-NoProfile", "-Command", cmdStr)
-	var out bytes.Buffer
-	cmd.Stdout = &out
-	_ = cmd.Run()
-	return parsePingOutput(out.String())
+	output, _ := runTimedCommand(commandTimeout, args...)
+	return parsePingOutput(output)
 }
 
 func runFinalGatewayPing(report *DiagnosticReport) {
 	if report.GatewayIP == "" || report.SelectedAdapterIP == "" {
 		return
 	}
-	isIPv6 := strings.Contains(report.SelectedAdapterIP, ":")
-	var cmdStr string
-	if isIPv6 {
-		cmdStr = fmt.Sprintf("[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; ping -6 -n 4 -S %s %s", report.SelectedAdapterIP, report.GatewayIP)
-	} else {
-		cmdStr = fmt.Sprintf("[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; ping -n 4 -S %s %s", report.SelectedAdapterIP, report.GatewayIP)
+	if !validProbeIP(report.SelectedAdapterIP) || !validProbeIP(report.GatewayIP) {
+		report.GatewayLoss = 100
+		return
 	}
-	cmd := exec.Command("powershell", "-NoProfile", "-Command", cmdStr)
-	var out bytes.Buffer
-	cmd.Stdout = &out
-	_ = cmd.Run()
-	report.GatewayLatency, report.GatewayLoss = parsePingOutput(out.String())
+	args := []string{"-n", "4", "-w", "1000", "-S", report.SelectedAdapterIP, report.GatewayIP}
+	if strings.Contains(report.SelectedAdapterIP, ":") {
+		args = append([]string{"-6"}, args...)
+	}
+	output, _ := runTimedCommand(commandTimeout, args...)
+	report.GatewayLatency, report.GatewayLoss = parsePingOutput(output)
 }
 
 func getProcessMap() (map[int]string, error) {
@@ -188,6 +189,9 @@ func parseProxySettings(output string) (bool, string, string) {
 			parts := strings.Fields(line)
 			if len(parts) >= 3 {
 				pacUrl = strings.Join(parts[2:], " ")
+				if pacUrl != "" {
+					enabled = true
+				}
 			}
 		}
 	}
@@ -195,23 +199,20 @@ func parseProxySettings(output string) (bool, string, string) {
 }
 
 func testPingDF(target string, size int, sourceIP string) (bool, error) {
-	var cmdStr string
-	if sourceIP != "" {
-		isIPv6 := strings.Contains(sourceIP, ":")
-		if isIPv6 {
-			cmdStr = fmt.Sprintf("ping -6 %s -f -n 1 -l %d -S %s", target, size, sourceIP)
-		} else {
-			cmdStr = fmt.Sprintf("ping %s -f -n 1 -l %d -S %s", target, size, sourceIP)
-		}
-	} else {
-		cmdStr = fmt.Sprintf("ping %s -f -n 1 -l %d", target, size)
+	if !validProbeIP(target) {
+		return false, fmt.Errorf("invalid ping target")
 	}
-	cmd := exec.Command("powershell", "-NoProfile", "-Command", fmt.Sprintf("[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; %s", cmdStr))
-	var out bytes.Buffer
-	cmd.Stdout = &out
-	_ = cmd.Run()
-
-	output := out.String()
+	args := []string{target, "-f", "-n", "1", "-l", fmt.Sprintf("%d", size), "-w", "1000"}
+	if sourceIP != "" {
+		if !validProbeIP(sourceIP) {
+			return false, fmt.Errorf("invalid source address")
+		}
+		if strings.Contains(sourceIP, ":") {
+			args = append([]string{"-6"}, args...)
+		}
+		args = append(args, "-S", sourceIP)
+	}
+	output, _ := runTimedCommand(commandTimeout, args...)
 	if strings.Contains(output, "Reply from") || strings.Contains(output, "来自") || strings.Contains(output, "bytes=") || strings.Contains(output, "字节=") {
 		return true, nil
 	}
@@ -229,11 +230,15 @@ func diagnoseLink(report *DiagnosticReport) {
 		report.GatewayIP = strings.TrimSpace(out.String())
 	}
 	if report.GatewayIP == "" {
-		report.GatewayIP = "192.168.1.1"
+		report.GatewayKnown = false
+		printColored("warning", getT(ResultWarning), "Default gateway was not found.")
+	} else {
+		report.GatewayKnown = true
 	}
 
 	adapters, err := getNetAdapters()
 	if err != nil {
+		report.markFailed()
 		printColored("danger", "Failed to retrieve network adapters: "+err.Error())
 		return
 	}
@@ -299,12 +304,14 @@ func diagnoseNAT(report *DiagnosticReport) {
 		}
 		proto := strings.ToUpper(fields[0])
 		if proto == "TCP" {
-			tcpCount++
 			state := ""
 			pid := 0
 			if len(fields) >= 5 {
 				state = strings.ToUpper(fields[3])
 				_, _ = fmt.Sscanf(fields[4], "%d", &pid)
+			}
+			if state != "LISTENING" && state != "LISTEN" {
+				tcpCount++
 			}
 			if state == "CLOSE_WAIT" && pid > 0 {
 				closeWaitMap[pid]++
@@ -318,12 +325,13 @@ func diagnoseNAT(report *DiagnosticReport) {
 	report.UDPConns = udpCount
 	report.ActiveConns = tcpCount + udpCount
 
+	report.NATChecked = true
 	if report.ActiveConns < 500 {
-		printColored("success", getT(ResultSuccess), fmt.Sprintf(getT(NATConnections), report.ActiveConns, report.TCPConns, report.UDPConns))
+		printColored("success", getT(ResultSuccess), fmt.Sprintf(getT(NATConnections), report.ActiveConns, report.TCPConns, report.UDPConns)+" (local non-listening sockets)")
 	} else if report.ActiveConns < 1000 {
-		printColored("warning", getT(ResultWarning), fmt.Sprintf(getT(NATConnections), report.ActiveConns, report.TCPConns, report.UDPConns)+" (Moderately high, router load may increase)")
+		printColored("warning", getT(ResultWarning), fmt.Sprintf(getT(NATConnections), report.ActiveConns, report.TCPConns, report.UDPConns)+" (elevated local socket count)")
 	} else {
-		printColored("danger", getT(ResultDanger), fmt.Sprintf(getT(NATConnections), report.ActiveConns, report.TCPConns, report.UDPConns)+" (Critical: extremely high session count, router NAT tables might be exhausted!)")
+		printColored("warning", getT(ResultWarning), fmt.Sprintf(getT(NATConnections), report.ActiveConns, report.TCPConns, report.UDPConns)+" (high local socket count; this is not a direct measurement of router NAT capacity)")
 	}
 
 	processMap, _ := getProcessMap()
@@ -340,6 +348,8 @@ func diagnoseNAT(report *DiagnosticReport) {
 				Count:       count,
 			})
 			leakDetected = true
+			report.markFailed()
+			report.noteManual(fmt.Sprintf("CLOSE_WAIT accumulation in %s (%d)", procName, pid))
 			printColored("danger", getT(ResultDanger), fmt.Sprintf(getT(CLOSEWAITLeak), procName, pid, count))
 		}
 	}
@@ -347,21 +357,18 @@ func diagnoseNAT(report *DiagnosticReport) {
 		printColored("success", getT(ResultSuccess), "No CLOSE_WAIT socket leaks detected.")
 	}
 
-	var traceCmd *exec.Cmd
-	if report.SelectedAdapterIP != "" {
-		isIPv6 := strings.Contains(report.SelectedAdapterIP, ":")
-		if isIPv6 {
-			traceCmd = exec.Command("tracert", "-6", "-S", report.SelectedAdapterIP, "-d", "-h", "3", "2001:4860:4860::8888")
-		} else {
-			traceCmd = exec.Command("tracert", "-d", "-h", "3", "8.8.8.8")
-			printColored("info", " [i] Windows环境下IPv4路由跟踪由系统默认路由托管，无法强制绑定源网卡。")
-		}
-	} else {
-		traceCmd = exec.Command("tracert", "-d", "-h", "3", "8.8.8.8")
+	traceArgs := []string{"-d", "-h", "3", "8.8.8.8"}
+	if report.SelectedAdapterIP != "" && strings.Contains(report.SelectedAdapterIP, ":") && validProbeIP(report.SelectedAdapterIP) {
+		traceArgs = []string{"-6", "-S", report.SelectedAdapterIP, "-d", "-h", "3", "2001:4860:4860::8888"}
+	} else if report.SelectedAdapterIP != "" {
+		printColored("info", "Windows IPv4 traceroute follows the system default route and cannot be bound to the selected adapter.")
 	}
+	traceCtx, traceCancel := withTimeout(traceTimeout)
+	traceCmd := exec.CommandContext(traceCtx, "tracert", traceArgs...)
 	var traceOut bytes.Buffer
 	traceCmd.Stdout = &traceOut
-	_ = traceCmd.Run()
+	traceErr := traceCmd.Run()
+	traceCancel()
 
 	traceLines := strings.Split(traceOut.String(), "\n")
 	hops := []string{}
@@ -387,10 +394,16 @@ func diagnoseNAT(report *DiagnosticReport) {
 		}
 	}
 
-	if privateHops >= 2 {
+	report.TraceComplete = traceErr == nil && len(hops) >= 2
+	if !report.TraceComplete {
+		report.noteManual("double NAT check was inconclusive because traceroute returned fewer than two hops")
+		printColored("warning", getT(ResultWarning), "Double NAT check was inconclusive because traceroute did not return enough hops.")
+	} else if privateHops >= 2 {
+		report.DoubleNAT = true
+		report.noteManual("double NAT or CGNAT suspected")
 		printColored("warning", getT(ResultWarning), fmt.Sprintf(getT(DoubleNAT), privateIPs[0], privateIPs[1], privateIPs[2]))
 	} else {
-		printColored("success", getT(ResultSuccess), "Direct NAT to WAN interface (no double NAT or CGNAT detected in path hops).")
+		printColored("success", getT(ResultSuccess), "No double NAT or CGNAT was detected in the observed path hops.")
 	}
 }
 
@@ -404,28 +417,29 @@ func diagnoseProxy(report *DiagnosticReport) {
 	report.ProxyEnabled = enabled
 	report.ProxyServer = server
 	report.PACUrl = pacUrl
-
-	envProxy := os.Getenv("HTTP_PROXY")
-	if envProxy == "" {
-		envProxy = os.Getenv("http_proxy")
-	}
+	report.EnvProxies = envProxyValues()
 
 	proxyStr := "Disabled"
 	if enabled {
 		proxyStr = "Enabled"
 	}
-	if envProxy != "" {
-		proxyStr = fmt.Sprintf("Enabled (Env: %s)", envProxy)
+	if len(report.EnvProxies) > 0 {
+		proxyStr = fmt.Sprintf("%s (Env: %s)", proxyStr, strings.Join(report.EnvProxies, ", "))
 	}
 
-	if enabled {
+	if enabled && server != "" {
 		alive := checkProxyAlive(server)
 		if !alive {
 			report.ProxyIsOrphaned = true
-			printColored("danger", getT(ResultDanger), fmt.Sprintf(getT(ProxyStatus), proxyStr, server, pacUrl)+" (Orphaned Proxy Connection! Server is offline and will block traffic)")
+			report.markFailed()
+			printColored("danger", getT(ResultDanger), fmt.Sprintf(getT(ProxyStatus), proxyStr, server, pacUrl)+" (configured proxy server is not accepting connections)")
 		} else {
 			printColored("info", getT(ResultInfo), fmt.Sprintf(getT(ProxyStatus), proxyStr, server, pacUrl))
 		}
+	} else if enabled {
+		printColored("info", getT(ResultInfo), fmt.Sprintf(getT(ProxyStatus), proxyStr, "N/A", pacUrl)+" (PAC is enabled; no manual proxy server was checked)")
+	} else if len(report.EnvProxies) > 0 {
+		printColored("info", getT(ResultInfo), fmt.Sprintf(getT(ProxyStatus), proxyStr, "N/A", "N/A"))
 	} else {
 		printColored("success", getT(ResultSuccess), fmt.Sprintf(getT(ProxyStatus), "Disabled", "N/A", "N/A"))
 	}
