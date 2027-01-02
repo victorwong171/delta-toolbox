@@ -22,33 +22,6 @@ func isHostsWritable() bool {
 	return true
 }
 
-func restoreDefaultHosts() error {
-	hostsPath := getHostsPath()
-	bakPath := hostsPath + ".bak"
-
-	data, err := os.ReadFile(hostsPath)
-	if err != nil {
-		return err
-	}
-
-	err = os.WriteFile(bakPath, data, 0644)
-	if err != nil {
-		return err
-	}
-
-	defaultContent := `##
-# Host Database
-#
-# localhost is used to configure the loopback interface
-# when the system is booting.  Do not change this entry.
-##
-127.0.0.1	localhost
-255.255.255.255	broadcasthost
-::1             localhost
-`
-	return os.WriteFile(hostsPath, []byte(defaultContent), 0644)
-}
-
 func disableMacProxy() error {
 	cmd := exec.Command("networksetup", "-listallnetworkservices")
 	var out bytes.Buffer
@@ -56,68 +29,78 @@ func disableMacProxy() error {
 	if err := cmd.Run(); err != nil {
 		return err
 	}
+	var failures []string
 	lines := strings.Split(out.String(), "\n")
+	changed := 0
 	for _, service := range lines {
 		service = strings.TrimSpace(service)
 		if service == "" || strings.Contains(service, "*") || strings.Contains(service, "An asterisk") {
 			continue
 		}
-		_ = exec.Command("networksetup", "-setwebproxystate", service, "off").Run()
-		_ = exec.Command("networksetup", "-setsecurewebproxystate", service, "off").Run()
-		_ = exec.Command("networksetup", "-setautoproxyurlstate", service, "off").Run()
+		for _, args := range [][]string{
+			{"-setwebproxystate", service, "off"},
+			{"-setsecurewebproxystate", service, "off"},
+			{"-setautoproxyurlstate", service, "off"},
+		} {
+			if err := exec.Command("networksetup", args...).Run(); err != nil {
+				failures = append(failures, service+": "+err.Error())
+				continue
+			}
+			changed++
+		}
+	}
+	if len(failures) > 0 {
+		return fmt.Errorf("failed to disable proxy on %d service action(s): %s", len(failures), strings.Join(failures, "; "))
+	}
+	if changed == 0 {
+		return fmt.Errorf("no network services were updated")
 	}
 	return nil
 }
 
-func runFixes(report *DiagnosticReport, scanner *bufio.Scanner) {
+func runFixes(report *DiagnosticReport, scanner *bufio.Scanner, interactive bool) {
 	anyIssues := false
 
-	// Fix 1: Orphaned Proxy
 	if report.ProxyIsOrphaned {
 		anyIssues = true
 		prompt := fmt.Sprintf(getT(FixPrompt), "Disable System Proxy / 禁用系统代理")
-		if confirmFix(prompt, scanner) {
+		if confirmFix(prompt, scanner, interactive) {
 			if !isAdminOrRoot() {
-				printColored("warning", "Disabling system proxy may require root/admin privileges on macOS. / 禁用系统代理在 macOS 上可能需要 root 或管理员权限。")
+				printColored("warning", "Disabling system proxy may require root privileges on macOS.")
 			}
 			if err := disableMacProxy(); err == nil {
 				printColored("success", getT(FixSuccess), "System Proxy disabled.")
 			} else {
 				printColored("danger", getT(FixFailed), err.Error())
 			}
-		} else {
+		} else if interactive {
 			fmt.Println(getT(FixSkipped))
 		}
 	}
 
-	// Fix 2: Hosts File anomalies
 	if len(report.HostsAnomalies) > 0 {
 		anyIssues = true
-		prompt := fmt.Sprintf(getT(FixPrompt), "Restore Default Hosts File / 还原默认 Hosts 文件")
-		if confirmFix(prompt, scanner) {
+		prompt := fmt.Sprintf(getT(FixPrompt), "Remove flagged Hosts mappings / 仅删除已标记的 Hosts 映射")
+		if confirmFix(prompt, scanner, interactive) {
 			if !isAdminOrRoot() || !isHostsWritable() {
-				printColored("danger", "This action requires root privileges! Please run with: sudo ./net_inspect / 此操作需要 root 权限！请使用 sudo ./net_inspect 重新运行。")
+				printColored("danger", "This action requires root privileges! Please run with: sudo ./net_inspect")
+			} else if err := applyHostsFix(report.HostsAnomalies); err == nil {
+				printColored("success", getT(FixSuccess), "Flagged hosts mappings removed.")
 			} else {
-				if err := restoreDefaultHosts(); err == nil {
-					printColored("success", getT(FixSuccess), fmt.Sprintf("Hosts restored. Original backed up to /etc/hosts.bak"))
-				} else {
-					printColored("danger", getT(FixFailed), err.Error())
-				}
+				printColored("danger", getT(FixFailed), err.Error())
 			}
-		} else {
+		} else if interactive {
 			fmt.Println(getT(FixSkipped))
 		}
 	}
 
-	// Fix 3: Flush DNS
-	if report.DNSHijacked || report.GatewayLoss > 0 || report.LocalDNSSpeed > 100*time.Millisecond {
+	if report.DNSHijacked || report.DNSFailed || report.GatewayLoss > 0 || report.LocalDNSSpeed > 100*time.Millisecond {
 		anyIssues = true
 		prompt := fmt.Sprintf(getT(FixPrompt), "Flush DNS Cache / 清理 DNS 缓存")
-		if confirmFix(prompt, scanner) {
+		if confirmFix(prompt, scanner, interactive) {
 			if !isAdminOrRoot() {
-				printColored("warning", "mDNSResponder reload requires root privileges. Please run with sudo if it fails. / 重启 mDNSResponder 需要 root 权限，若失败请使用 sudo 运行。")
+				printColored("warning", "mDNSResponder reload requires root privileges.")
 			}
-			// Flush DNS cache command on macOS
 			_ = exec.Command("dscacheutil", "-flushcache").Run()
 			cmd := exec.Command("killall", "-HUP", "mDNSResponder")
 			if err := cmd.Run(); err == nil {
@@ -125,18 +108,17 @@ func runFixes(report *DiagnosticReport, scanner *bufio.Scanner) {
 			} else {
 				printColored("danger", getT(FixFailed), err.Error())
 			}
-		} else {
+		} else if interactive {
 			fmt.Println(getT(FixSkipped))
 		}
 	}
 
-	// Fix 4: Renew DHCP configuration
-	if report.GatewayLoss == 100 && report.AdapterName != "" {
+	if report.GatewayProbed && report.GatewayLoss == 100 && report.AdapterName != "" {
 		anyIssues = true
 		prompt := fmt.Sprintf(getT(FixPrompt), fmt.Sprintf("Renew DHCP configuration on %s / 重新获取 IP 地址", report.AdapterName))
-		if confirmFix(prompt, scanner) {
+		if confirmFix(prompt, scanner, interactive) {
 			if !isAdminOrRoot() {
-				printColored("danger", "Renewing DHCP requires root privileges! Please run with: sudo ./net_inspect / 此操作需要 root 权限！请使用 sudo ./net_inspect 重新运行。")
+				printColored("danger", "Renewing DHCP requires root privileges! Please run with: sudo ./net_inspect")
 			} else {
 				printColored("info", fmt.Sprintf("Renewing DHCP on interface %s...", report.AdapterName))
 				cmd := exec.Command("ipconfig", "set", report.AdapterName, "DHCP")
@@ -146,12 +128,10 @@ func runFixes(report *DiagnosticReport, scanner *bufio.Scanner) {
 					printColored("danger", getT(FixFailed), err.Error())
 				}
 			}
-		} else {
+		} else if interactive {
 			fmt.Println(getT(FixSkipped))
 		}
 	}
 
-	if !anyIssues {
-		printColored("success", "No issues found that require automated remediation fixes. Your system configurations look good! / 未发现需要修复的配置问题。")
-	}
+	printFixSummary(report, anyIssues, interactive)
 }

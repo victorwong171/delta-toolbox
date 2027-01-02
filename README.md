@@ -10,7 +10,7 @@
 /delta-toolbox
 ├── packages/               # 工具链与服务子项目目录
 │   ├── ncm-dumper/         # NCM 格式音频解密转码工具
-│   ├── net-inspect/        # 网络连通性与 Clash 延迟诊断工具
+│   ├── net-inspect/        # 网络诊断与 Clash 延迟测试（完整诊断支持 Windows/macOS；Linux 会标明未实现的检查）
 │   ├── LFS/                # 大文件存储与传输服务
 │   └── game-prioritizer/   # 游戏/进程 CPU 优先级优化工具 (Windows)
 ├── init_workspace.bat      # Windows 环境一键初始化 Go 工作区脚本

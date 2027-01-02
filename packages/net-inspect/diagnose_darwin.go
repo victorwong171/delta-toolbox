@@ -18,6 +18,21 @@ func enableAnsiColor() {
 	// macOS terminals support ANSI colors natively, no special initialization needed
 }
 
+func mtuProbeSupported() bool {
+	return true
+}
+
+func runTimedCommand(timeout time.Duration, name string, args ...string) (string, error) {
+	ctx, cancel := withTimeout(timeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, name, args...)
+	var out bytes.Buffer
+	cmd.Stdout = &out
+	cmd.Stderr = &out
+	err := cmd.Run()
+	return out.String(), err
+}
+
 func detectLanguagePlatform() bool {
 	// Rely on LANG environment variable on macOS
 	return false
@@ -72,12 +87,13 @@ func testPingDF(target string, size int, sourceIP string) (bool, error) {
 		args = append(args, "-S", sourceIP)
 	}
 	args = append(args, target)
-	cmd := exec.Command("ping", args...)
-	var out bytes.Buffer
-	cmd.Stdout = &out
-	cmd.Stderr = &out
-	err := cmd.Run()
-	output := out.String()
+	if !validProbeIP(target) {
+		return false, fmt.Errorf("invalid ping target")
+	}
+	if sourceIP != "" && !validProbeIP(sourceIP) {
+		return false, fmt.Errorf("invalid source address")
+	}
+	output, err := runTimedCommand(commandTimeout, "ping", args...)
 	if err != nil {
 		if strings.Contains(output, "too long") || strings.Contains(output, "Message too long") || strings.Contains(output, "frag") {
 			return false, nil // fragmented
@@ -206,47 +222,45 @@ func getNetAdapters() ([]Adapter, error) {
 }
 
 func probePing(sourceIP, target string) (time.Duration, float64) {
-	if sourceIP == "" || target == "" {
+	if !validProbeIP(sourceIP) || !validProbeIP(target) {
 		return 0, 100.0
 	}
-	isIPv6 := strings.Contains(sourceIP, ":")
-	var cmd *exec.Cmd
-	if isIPv6 {
-		cmd = exec.Command("ping", "-6", "-c", "2", "-W", "500", "-S", sourceIP, target)
-	} else {
-		cmd = exec.Command("ping", "-c", "2", "-W", "500", "-S", sourceIP, target)
+	args := []string{"-c", "2", "-W", "500", "-S", sourceIP, target}
+	if strings.Contains(sourceIP, ":") {
+		args = append([]string{"-6"}, args...)
 	}
-	var out bytes.Buffer
-	cmd.Stdout = &out
-	_ = cmd.Run()
-	return parsePingOutput(out.String())
+	output, _ := runTimedCommand(commandTimeout, "ping", args...)
+	return parsePingOutput(output)
 }
 
 func runFinalGatewayPing(report *DiagnosticReport) {
 	if report.GatewayIP == "" || report.SelectedAdapterIP == "" {
 		return
 	}
-	isIPv6 := strings.Contains(report.SelectedAdapterIP, ":")
-	var cmd *exec.Cmd
-	if isIPv6 {
-		cmd = exec.Command("ping", "-6", "-c", "4", "-S", report.SelectedAdapterIP, report.GatewayIP)
-	} else {
-		cmd = exec.Command("ping", "-c", "4", "-S", report.SelectedAdapterIP, report.GatewayIP)
+	if !validProbeIP(report.SelectedAdapterIP) || !validProbeIP(report.GatewayIP) {
+		report.GatewayLoss = 100
+		return
 	}
-	var out bytes.Buffer
-	cmd.Stdout = &out
-	_ = cmd.Run()
-	report.GatewayLatency, report.GatewayLoss = parsePingOutput(out.String())
+	args := []string{"-c", "4", "-S", report.SelectedAdapterIP, report.GatewayIP}
+	if strings.Contains(report.SelectedAdapterIP, ":") {
+		args = append([]string{"-6"}, args...)
+	}
+	output, _ := runTimedCommand(commandTimeout, "ping", args...)
+	report.GatewayLatency, report.GatewayLoss = parsePingOutput(output)
 }
 
 func diagnoseLink(report *DiagnosticReport) {
 	report.GatewayIP = getMacGateway()
 	if report.GatewayIP == "" {
-		report.GatewayIP = "192.168.1.1"
+		report.GatewayKnown = false
+		printColored("warning", getT(ResultWarning), "Default gateway was not found.")
+	} else {
+		report.GatewayKnown = true
 	}
 
 	adapters, err := getNetAdapters()
 	if err != nil {
+		report.markFailed()
 		printColored("danger", "Failed to retrieve network adapters: "+err.Error())
 		return
 	}
@@ -310,7 +324,10 @@ func diagnoseNAT(report *DiagnosticReport) {
 		}
 		proto := strings.ToLower(fields[0])
 		if strings.HasPrefix(proto, "tcp") {
-			tcpCount++
+			state := strings.ToUpper(fields[len(fields)-1])
+			if state != "LISTEN" && state != "LISTENING" {
+				tcpCount++
+			}
 		} else if strings.HasPrefix(proto, "udp") {
 			udpCount++
 		}
@@ -320,12 +337,13 @@ func diagnoseNAT(report *DiagnosticReport) {
 	report.UDPConns = udpCount
 	report.ActiveConns = tcpCount + udpCount
 
+	report.NATChecked = true
 	if report.ActiveConns < 500 {
-		printColored("success", getT(ResultSuccess), fmt.Sprintf(getT(NATConnections), report.ActiveConns, report.TCPConns, report.UDPConns))
+		printColored("success", getT(ResultSuccess), fmt.Sprintf(getT(NATConnections), report.ActiveConns, report.TCPConns, report.UDPConns)+" (local non-listening sockets)")
 	} else if report.ActiveConns < 1000 {
-		printColored("warning", getT(ResultWarning), fmt.Sprintf(getT(NATConnections), report.ActiveConns, report.TCPConns, report.UDPConns)+" (Moderately high, router load may increase)")
+		printColored("warning", getT(ResultWarning), fmt.Sprintf(getT(NATConnections), report.ActiveConns, report.TCPConns, report.UDPConns)+" (elevated local socket count)")
 	} else {
-		printColored("danger", getT(ResultDanger), fmt.Sprintf(getT(NATConnections), report.ActiveConns, report.TCPConns, report.UDPConns)+" (Critical: extremely high session count, router NAT tables might be exhausted!)")
+		printColored("warning", getT(ResultWarning), fmt.Sprintf(getT(NATConnections), report.ActiveConns, report.TCPConns, report.UDPConns)+" (high local socket count; this is not a direct measurement of router NAT capacity)")
 	}
 
 	// CLOSE_WAIT leak check using lsof
@@ -361,6 +379,8 @@ func diagnoseNAT(report *DiagnosticReport) {
 				Count:       count,
 			})
 			leakDetected = true
+			report.markFailed()
+			report.noteManual(fmt.Sprintf("CLOSE_WAIT accumulation in %s (%d)", procName, pid))
 			printColored("danger", getT(ResultDanger), fmt.Sprintf(getT(CLOSEWAITLeak), procName, pid, count))
 		}
 	}
@@ -368,21 +388,20 @@ func diagnoseNAT(report *DiagnosticReport) {
 		printColored("success", getT(ResultSuccess), "No CLOSE_WAIT socket leaks detected.")
 	}
 
-	// Traceroute check
-	var traceCmd *exec.Cmd
-	if report.SelectedAdapterIP != "" {
-		isIPv6 := strings.Contains(report.SelectedAdapterIP, ":")
-		if isIPv6 {
-			traceCmd = exec.Command("traceroute", "-6", "-q", "1", "-m", "3", "-n", "-s", report.SelectedAdapterIP, "2001:4860:4860::8888")
+	traceArgs := []string{"-q", "1", "-m", "3", "-n", "8.8.8.8"}
+	if validProbeIP(report.SelectedAdapterIP) {
+		if strings.Contains(report.SelectedAdapterIP, ":") {
+			traceArgs = []string{"-6", "-q", "1", "-m", "3", "-n", "-s", report.SelectedAdapterIP, "2001:4860:4860::8888"}
 		} else {
-			traceCmd = exec.Command("traceroute", "-q", "1", "-m", "3", "-n", "-s", report.SelectedAdapterIP, "8.8.8.8")
+			traceArgs = []string{"-q", "1", "-m", "3", "-n", "-s", report.SelectedAdapterIP, "8.8.8.8"}
 		}
-	} else {
-		traceCmd = exec.Command("traceroute", "-q", "1", "-m", "3", "-n", "8.8.8.8")
 	}
+	traceCtx, traceCancel := withTimeout(traceTimeout)
+	traceCmd := exec.CommandContext(traceCtx, "traceroute", traceArgs...)
 	var traceOut bytes.Buffer
 	traceCmd.Stdout = &traceOut
-	_ = traceCmd.Run()
+	traceErr := traceCmd.Run()
+	traceCancel()
 
 	traceLines := strings.Split(traceOut.String(), "\n")
 	hops := []string{}
@@ -409,10 +428,16 @@ func diagnoseNAT(report *DiagnosticReport) {
 		}
 	}
 
-	if privateHops >= 2 {
+	report.TraceComplete = traceErr == nil && len(hops) >= 2
+	if !report.TraceComplete {
+		report.noteManual("double NAT check was inconclusive because traceroute returned fewer than two hops")
+		printColored("warning", getT(ResultWarning), "Double NAT check was inconclusive because traceroute did not return enough hops.")
+	} else if privateHops >= 2 {
+		report.DoubleNAT = true
+		report.noteManual("double NAT or CGNAT suspected")
 		printColored("warning", getT(ResultWarning), fmt.Sprintf(getT(DoubleNAT), privateIPs[0], privateIPs[1], privateIPs[2]))
 	} else {
-		printColored("success", getT(ResultSuccess), "Direct NAT to WAN interface (no double NAT or CGNAT detected in path hops).")
+		printColored("success", getT(ResultSuccess), "No double NAT or CGNAT was detected in the observed path hops.")
 	}
 }
 
@@ -467,40 +492,64 @@ func diagnoseProxy(report *DiagnosticReport) {
 	report.ProxyEnabled = enabled
 	report.ProxyServer = server
 	report.PACUrl = pacUrl
-
-	envProxy := os.Getenv("HTTP_PROXY")
-	if envProxy == "" {
-		envProxy = os.Getenv("http_proxy")
-	}
+	report.EnvProxies = envProxyValues()
 
 	proxyStr := "Disabled"
 	if enabled {
 		proxyStr = "Enabled"
 	}
-	if envProxy != "" {
-		proxyStr = fmt.Sprintf("Enabled (Env: %s)", envProxy)
+	if len(report.EnvProxies) > 0 {
+		proxyStr = fmt.Sprintf("%s (Env: %s)", proxyStr, strings.Join(report.EnvProxies, ", "))
 	}
 
-	if enabled {
+	if enabled && server != "" {
 		alive := checkProxyAlive(server)
 		if !alive {
 			report.ProxyIsOrphaned = true
-			printColored("danger", getT(ResultDanger), fmt.Sprintf(getT(ProxyStatus), proxyStr, server, pacUrl)+" (Orphaned Proxy Connection! Server is offline and will block traffic)")
+			report.markFailed()
+			printColored("danger", getT(ResultDanger), fmt.Sprintf(getT(ProxyStatus), proxyStr, server, pacUrl)+" (configured proxy server is not accepting connections)")
 		} else {
 			printColored("info", getT(ResultInfo), fmt.Sprintf(getT(ProxyStatus), proxyStr, server, pacUrl))
 		}
+	} else if enabled {
+		printColored("info", getT(ResultInfo), fmt.Sprintf(getT(ProxyStatus), proxyStr, "N/A", pacUrl)+" (PAC is enabled; no manual proxy server was checked)")
+	} else if len(report.EnvProxies) > 0 {
+		printColored("info", getT(ResultInfo), fmt.Sprintf(getT(ProxyStatus), proxyStr, "N/A", "N/A"))
 	} else {
 		printColored("success", getT(ResultSuccess), fmt.Sprintf(getT(ProxyStatus), "Disabled", "N/A", "N/A"))
 	}
 
-	// Scan active virtual proxy network interfaces (e.g. utun on macOS)
+	defaultIface := getMacDefaultInterface()
 	ifaces, err := net.Interfaces()
 	if err == nil {
 		for _, iface := range ifaces {
-			name := strings.ToLower(iface.Name)
-			if strings.HasPrefix(name, "utun") || strings.HasPrefix(name, "tun") || strings.HasPrefix(name, "tap") {
-				printColored("info", getT(ResultInfo), fmt.Sprintf(getT(L3ProxyStatus), iface.Name, "macOS Virtual TUN/TAP Interface"))
+			if iface.Flags&net.FlagUp == 0 || !interfaceHasRoutableAddr(iface) {
+				continue
+			}
+			ad := Adapter{Name: iface.Name, InterfaceDescription: iface.Name, Status: "Up"}
+			if isVPNOrProxyAdapter(ad) || (iface.Name == defaultIface && isTunnelInterface(iface.Name)) {
+				printColored("info", getT(ResultInfo), fmt.Sprintf(getT(L3ProxyStatus), iface.Name, "tunnel interface with a routable address"))
 			}
 		}
 	}
+}
+
+func isTunnelInterface(name string) bool {
+	lower := strings.ToLower(name)
+	return strings.HasPrefix(lower, "utun") || strings.HasPrefix(lower, "tun") || strings.HasPrefix(lower, "tap")
+}
+
+func interfaceHasRoutableAddr(iface net.Interface) bool {
+	addrs, err := iface.Addrs()
+	if err != nil {
+		return false
+	}
+	for _, addr := range addrs {
+		ipnet, ok := addr.(*net.IPNet)
+		if !ok || ipnet.IP.IsLoopback() || ipnet.IP.IsLinkLocalUnicast() || ipnet.IP.IsLinkLocalMulticast() {
+			continue
+		}
+		return true
+	}
+	return false
 }
